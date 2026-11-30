@@ -129,7 +129,7 @@ export default function AdminHome() {
     { label: "Approved Sessions", value: approved.length, weekly: approved.filter((session) => thisWeek(session.date)).length, color: "bg-[#dceccd] text-[#65a72f]", icon: <BadgeCheck/> },
     { label: "Pending Requests", value: pending.length, weekly: pending.filter((booking) => thisWeek(booking.createdAt)).length, color: "bg-[#e1e1e1] text-[#747474]", icon: <Clock3/> },
   ];
-  return <div className="-mx-2 space-y-5 rounded-2xl bg-white p-4 sm:-mx-4 sm:p-6">
+  return <div className="-mx-2 space-y-5 rounded-2xl bg-transparent p-4 sm:-mx-4 sm:p-6">
     <PageHeader title={<>Admin <span className="text-brand-600">Dashboard</span></>}/>
     <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">{metrics.map((metric) => <div key={metric.label} className={`rounded-xl p-4 shadow-[0_5px_18px_rgba(15,23,42,.14)] ${metric.color}`}><div className="mb-1 [&>svg]:h-6 [&>svg]:w-6">{metric.icon}</div><div className="text-sm font-extrabold">{metric.label}</div><div className="text-2xl font-extrabold leading-tight">{metric.value}</div><div className="mt-1 text-xs font-semibold opacity-80">+{metric.weekly} this week</div></div>)}</div>
     <div className="grid gap-5 lg:grid-cols-2">
