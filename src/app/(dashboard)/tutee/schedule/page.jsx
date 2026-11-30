@@ -2,7 +2,8 @@
 import { Star } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Calendar } from "@/components/Calendar";
-import { Badge, Button, Card, Empty, Modal, PageHeader, Textarea, cn } from "@/components/ui";
+import { Alert, Badge, Button, Card, Empty, Modal, PageHeader, Textarea, cn } from "@/components/ui";
+import { phHoliday } from "@/lib/constants";
 import { addDays, firstName, fmtDate, fmtDateTime, fmtTime, todayISO, weekday } from "@/lib/dates";
 import { useStore } from "@/lib/store";
 import { loadStateWhenRevisionChanges } from "@/lib/state-revision";
@@ -92,6 +93,7 @@ export default function TuteeSchedule() {
         <section className="space-y-3">
           <div>
             <h2 className="text-xl font-extrabold">{fmtDate(selectedDate)}</h2>
+            {phHoliday(selectedDate) && <Alert kind="warn">{phHoliday(selectedDate)} · No sessions can be booked on Philippine holidays.</Alert>}
             <p className="text-sm text-slate-500">{daySessions.length} session{daySessions.length === 1 ? "" : "s"} · {dayAssessments.length} initial assessment{dayAssessments.length === 1 ? "" : "s"} · {playgroupsByDate[selectedDate]?.length ?? 0} Playgroup class{(playgroupsByDate[selectedDate]?.length ?? 0) === 1 ? "" : "es"}</p>
           </div>
           {daySessions.length === 0 && dayAssessments.length === 0 && !(playgroupsByDate[selectedDate]?.length) && <Empty>No sessions or initial assessments on this day.</Empty>}
@@ -127,14 +129,14 @@ export default function TuteeSchedule() {
             const reassignmentPending = !!booking.reassignmentPendingDates?.[selectedDate];
             const assignedTutorId = reassignmentPending ? null : booking.tutorAssignments?.[selectedDate] || cohort?.weekdayTutorIds?.[weekday(selectedDate)] || booking.tutorId;
             const time = cohort?.time || booking.time || "10:00";
-            return <Card key={`playgroup-${booking.id}`} className="flex flex-wrap items-center gap-3 border-mint-200 bg-mint-50/40"><div className="min-w-20 rounded-xl bg-mint-100 px-3 py-2 text-center font-extrabold text-mint-700">{fmtTime(time)}</div><div className="min-w-[180px] flex-1"><div className="font-bold">Playgroup · {cohort?.label || "Class"}</div><div className="mt-1 text-sm text-slate-500">{fmtTime(time)} · {cohort?.modality || "Face-to-Face"} · Tutor {reassignmentPending ? "---" : assignedTutorId ? tutor(assignedTutorId) : "Unassigned"}</div></div><Badge status={reassignmentPending ? "needs_reassignment" : booking.status}>{reassignmentPending ? "Reassignment Pending" : assignedTutorId ? (booking.tutorAssignmentStatus || "Assigned") : "Unassigned"}</Badge></Card>;
+            return <Card key={`playgroup-${booking.id}`} className="flex flex-wrap items-center gap-3 border-mint-200 bg-mint-50/40"><div className="min-w-20 rounded-xl bg-mint-100 px-3 py-2 text-center font-extrabold text-mint-700">{fmtTime(time)}–11:30 AM</div><div className="min-w-[180px] flex-1"><div className="font-bold">Playgroup · {cohort?.label || "Class"}</div><div className="mt-1 text-sm text-slate-500">{fmtTime(time)}–11:30 AM · {cohort?.modality || "Face-to-Face"} · Tutor {reassignmentPending ? "---" : assignedTutorId ? tutor(assignedTutorId) : "Unassigned"}</div></div><Badge status={reassignmentPending ? "needs_reassignment" : booking.status}>{reassignmentPending ? "Reassignment Pending" : assignedTutorId ? (booking.tutorAssignmentStatus || "Assigned") : "Unassigned"}</Badge></Card>;
           })}
         </section>
       </div>
       {upcomingPlaygroupBookings.length > 0 && <section className="mt-6 space-y-3"><h2 className="text-xl font-extrabold">Enrolled Playgroup cohort</h2>{upcomingPlaygroupBookings.map((booking) => {
         const cohort = s.db.cohorts.find((item) => item.id === booking.cohortId);
         const dates = (booking.dates || []).slice().sort();
-        return <Card key={`playgroup-cohort-${booking.id}`} className="flex flex-wrap items-center justify-between gap-3 border-mint-200 bg-mint-50/40"><div><div className="font-extrabold">{cohort?.label || "Playgroup"}</div><div className="text-sm text-slate-600">{dates.length} sessions · {dates[0] && dates[dates.length - 1] ? `${fmtDate(dates[0])} until ${fmtDate(dates[dates.length - 1])}` : "Schedule pending"} · Monday/Wednesday/Friday · {fmtTime(cohort?.time || booking.time || "10:00")}</div></div><Badge status="approved">Approved</Badge></Card>;
+        return <Card key={`playgroup-cohort-${booking.id}`} className="flex flex-wrap items-center justify-between gap-3 border-mint-200 bg-mint-50/40"><div><div className="font-extrabold">{cohort?.label || "Playgroup"}</div><div className="text-sm text-slate-600">{dates.length} sessions · {dates[0] && dates[dates.length - 1] ? `${fmtDate(dates[0])} until ${fmtDate(dates[dates.length - 1])}` : "Schedule pending"} · Monday/Wednesday/Friday · {fmtTime(cohort?.time || booking.time || "10:00")}–11:30 AM</div></div><Badge status="approved">Approved</Badge></Card>;
       })}</section>}
       <Modal open={!!rating} onClose={() => setRating(null)} title="Rate your tutor">
         {rating && (<div className="space-y-4">

@@ -39,7 +39,7 @@ export async function POST(request) {
         if (password.length < 12 || password.length > 128) {
             return NextResponse.json({ error: "Use a password between 12 and 128 characters." }, { status: 400 });
         }
-        if (!fullName || fullName.length > 200 || !contact || !age || !birthday || !subjects.length || !gradeBands.length) {
+        if (!fullName || fullName.length > 200 || !/^\d{10}$/.test(contact) || !age || !birthday || !subjects.length || !gradeBands.length) {
             return NextResponse.json({ error: "Complete all required tutor application fields." }, { status: 400 });
         }
         if ((applicantType === "new" && !resumeData) || (resumeData && !isValidPdfDataUrl(resumeData))) {

@@ -184,6 +184,11 @@ export default function TuteeRequests() {
   const paymentDueFor = (booking) => {
     const status = statusOf(booking);
     if (["cancelled", "rejected", "expired", "declined", "terminated", "awaiting_payment_approval", "awaiting_approval", "completed"].includes(status) || booking.paymentStatus === "paid" || booking.paymentStatus === "expired") return false;
+    if (booking.program === "reading") {
+      const assessment = s.db.assessments.find((entry) => entry.id === booking.assessmentId && entry.tuteeId === booking.tuteeId);
+      const assessmentScheduled = ["booked", "completed"].includes(assessment?.status);
+      return assessmentScheduled && (status === "to_pay" || booking.paymentStatus === "to_pay");
+    }
     return status === "to_pay" || booking.paymentStatus === "to_pay" || ["confirmed", "approved"].includes(status) || fullyAssigned(booking);
   };
   const categoryOf = (booking) => {
@@ -191,6 +196,10 @@ export default function TuteeRequests() {
     if (["cancelled", "rejected", "expired", "declined", "terminated"].includes(status)) return "cancelled";
     if (paymentDueFor(booking) || ["awaiting_payment_approval", "awaiting_approval"].includes(status)) return "pending";
     if (status === "completed") return "completed";
+    if (booking.program === "reading") {
+      if (booking.paymentStatus === "paid" && fullyAssigned(booking)) return "approved";
+      return "pending";
+    }
     if (booking.paymentStatus === "paid" && !["cancelled", "rejected", "expired", "declined", "terminated"].includes(status)) return "approved";
     if (status === "approved" && isPlaygroup(booking)) return "approved";
     return "pending";
@@ -237,6 +246,7 @@ export default function TuteeRequests() {
     const status = statusOf(booking);
     if (paymentDueFor(booking)) return "To Pay";
     if (["awaiting_payment_approval", "awaiting_approval"].includes(status)) return "Awaiting Approval";
+    if (booking.program === "reading" && booking.paymentStatus === "paid" && !fullyAssigned(booking)) return "Assessment Scheduled";
     if (categoryOf(booking) === "approved") return "Approved";
     if (categoryOf(booking) === "completed") return "Completed";
     if (categoryOf(booking) === "cancelled") return status === "expired" ? "Expired" : "Cancelled";

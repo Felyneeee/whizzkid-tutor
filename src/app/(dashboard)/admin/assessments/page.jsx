@@ -1,8 +1,8 @@
 "use client";
 import { useState } from "react";
 import { Alert, Button, Card, Empty, Field, FilterPopover, FilterTrigger, Input, Modal, PageHeader, Textarea, Select, peso } from "@/components/ui";
-import { READING_SKILLS } from "@/lib/constants";
-import { fmtDate, fmtTime, isAssessmentOutdated } from "@/lib/dates";
+import { PH_HOLIDAYS, READING_SKILLS } from "@/lib/constants";
+import { fmtDate, fmtTime, isAssessmentOutdated, todayISO } from "@/lib/dates";
 import { useStore } from "@/lib/store";
 
 export default function Assessments({ embedded = false, onAssignTutor } = {}) {
@@ -50,10 +50,15 @@ export default function Assessments({ embedded = false, onAssignTutor } = {}) {
     {list.length === 0 && <Empty>No assessment requests yet.</Empty>}
     <div className="space-y-3">
       {list.map((a) => {
-        const linkedBooking = s.db.bookings.find((booking) => booking.assessmentId === a.id && booking.program === "reading");
+        const linkedBookings = s.db.bookings.filter((booking) => booking.assessmentId === a.id && booking.program === "reading" && !["cancelled", "rejected", "expired", "terminated"].includes(booking.status));
+        const linkedBooking = linkedBookings[0];
+        const linkedBookingsPaid = linkedBookings.length > 0 && linkedBookings.every((booking) => booking.paymentStatus === "paid");
         const tutee = nm(a.tuteeId);
         const outdated = isAssessmentOutdated(a);
         const slots = linkedBooking?.sessionSlots || (linkedBooking?.dates || []).map((date) => ({ date, time: linkedBooking.sessionTimes?.[date] ?? linkedBooking.time }));
+        const firstRequestedSession = slots.slice().sort((a, b) => `${a.date}${a.time}`.localeCompare(`${b.date}${b.time}`))[0];
+        const assessmentDate = schedule[a.id]?.date || "";
+        const validAssessmentTimes = ["09:00", "09:15", "09:30", "09:45"].filter((time) => !firstRequestedSession || assessmentDate < firstRequestedSession.date || (assessmentDate === firstRequestedSession.date && time < firstRequestedSession.time));
         const assigned = linkedBooking && s.db.sessions.some((session) => session.bookingId === linkedBooking.id && session.tutorId && session.status !== "cancelled");
         const statusText = outdated ? "Outdated" : a.status === "pending_admin_scheduling" ? "Pending" : a.status === "booked" ? "Pending" : "Pending";
         return <Card key={a.id} className="space-y-4 !rounded-3xl !border-0 !p-5 shadow-sm sm:!px-7 sm:!py-6">
@@ -65,14 +70,16 @@ export default function Assessments({ embedded = false, onAssignTutor } = {}) {
           {a.status === "completed" && <div className="space-y-1 text-sm font-semibold text-slate-700"><p>Reading Level: {a.readingLevel || "N/A"}</p><p>Assessment Result: {a.results || "N/A"}</p><p>Learning Needs: {a.learningNeeds || "N/A"}</p></div>}
           <div className="grid gap-3 sm:grid-cols-2">
             {a.status === "pending_admin_scheduling" && <Button className="w-full rounded-2xl py-4" onClick={() => setSchedulingId(schedulingId === a.id ? null : a.id)}>Schedule Initial Assessment</Button>}
-            {a.status === "booked" && <Button className="w-full rounded-2xl py-4" onClick={() => { setRec(a); setF({ readingLevel: "", results: "", learningNeeds: "" }); }}>Enter Assessment Results</Button>}
-            {a.status === "completed" && (outdated ? linkedBooking && !assigned && <Button className="w-full rounded-2xl py-4" onClick={async () => { const result = await s.renewReadingAssessment(linkedBooking.id); if (!result?.ok) setErrors((v) => ({ ...v, [a.id]: result?.error || "A new assessment request could not be created." })); }}>Schedule Initial Assessment</Button> : linkedBooking && !assigned && onAssignTutor && <Button className="w-full rounded-2xl py-4" onClick={() => onAssignTutor(linkedBooking.id)}>Assign a Tutor</Button>)}
+            {a.status === "booked" && linkedBookingsPaid && <Button className="w-full rounded-2xl py-4" onClick={() => { setRec(a); setF({ readingLevel: "", results: "", learningNeeds: "" }); }}>Enter Assessment Results</Button>}
+            {a.status === "booked" && !linkedBookingsPaid && <p className="rounded-xl bg-amber-50 p-3 text-sm font-semibold text-amber-800">Assessment results can be entered after payment is approved.</p>}
+            {a.status === "completed" && (outdated ? linkedBooking && !assigned && <Button className="w-full rounded-2xl py-4" onClick={async () => { const result = await s.renewReadingAssessment(linkedBooking.id); if (!result?.ok) setErrors((v) => ({ ...v, [a.id]: result?.error || "A new assessment request could not be created." })); }}>Schedule Initial Assessment</Button> : linkedBookingsPaid && linkedBooking && !assigned && onAssignTutor && <Button className="w-full rounded-2xl py-4" onClick={() => onAssignTutor(linkedBooking.id)}>Assign a Tutor</Button>)}
             {linkedBooking && <Button className="w-full rounded-2xl py-4" onClick={() => setScheduleBooking(linkedBooking)}>View Requested Schedule</Button>}
           </div>
           {schedulingId === a.id && a.status === "pending_admin_scheduling" && <div className="grid gap-3 rounded-2xl bg-slate-50 p-4 sm:grid-cols-[1fr_1fr_auto] sm:items-end">
-            <Field label="Assessment date"><Input type="date" min={new Date().toISOString().slice(0, 10)} value={schedule[a.id]?.date || ""} onChange={(event) => setSchedule((v) => ({ ...v, [a.id]: { ...v[a.id], date: event.target.value, time: v[a.id]?.time || "09:00" } }))} /></Field>
-            <Field label="Start time (assessment ends by 10 AM)"><Select value={schedule[a.id]?.time || "09:00"} onChange={(event) => setSchedule((v) => ({ ...v, [a.id]: { ...v[a.id], time: event.target.value } }))}>{["09:00", "09:15", "09:30", "09:45"].map((time) => { const occupied = s.db.assessments.some((x) => x.id !== a.id && x.status === "booked" && x.date === schedule[a.id]?.date && x.time === time); return <option key={time} value={time} disabled={occupied}>{fmtTime(time)}{occupied ? " (booked)" : ""}</option>; })}</Select></Field>
-            <Button disabled={!schedule[a.id]?.date} onClick={() => scheduleAssessment(a)}>Send Schedule</Button>
+            <Field label="Assessment date" hint={firstRequestedSession ? `Schedule on or before ${fmtDate(firstRequestedSession.date)}.` : undefined}><Input type="date" min={todayISO()} max={firstRequestedSession?.date} value={schedule[a.id]?.date || ""} onChange={(event) => setSchedule((v) => ({ ...v, [a.id]: { ...v[a.id], date: event.target.value, time: v[a.id]?.time || "09:00" } }))} /></Field>
+            <Field label="Start time (assessment ends by 10 AM)"><Select value={schedule[a.id]?.time || "09:00"} onChange={(event) => setSchedule((v) => ({ ...v, [a.id]: { ...v[a.id], time: event.target.value } }))}>{validAssessmentTimes.map((time) => { const occupied = s.db.assessments.some((x) => x.id !== a.id && x.status === "booked" && x.date === assessmentDate && x.time === time); return <option key={time} value={time} disabled={occupied}>{fmtTime(time)}{occupied ? " (booked)" : ""}</option>; })}</Select></Field>
+            <Button disabled={!assessmentDate || assessmentDate < todayISO() || assessmentDate > (firstRequestedSession?.date || "9999-12-31") || !!PH_HOLIDAYS[assessmentDate] || !validAssessmentTimes.includes(schedule[a.id]?.time || "09:00")} onClick={() => scheduleAssessment(a)}>Send Schedule</Button>
+            {PH_HOLIDAYS[assessmentDate] && <div className="sm:col-span-3"><Alert kind="warn">{PH_HOLIDAYS[assessmentDate]} is a Philippine holiday. Choose another date.</Alert></div>}
           </div>}
           {errors[a.id] && <Alert kind="error">{errors[a.id]}</Alert>}
           <p className="text-sm text-slate-400">Booked on {linkedBooking?.createdAt || a.createdAt ? new Date(linkedBooking?.createdAt || a.createdAt).toLocaleString("en-PH", { dateStyle: "medium", timeStyle: "short" }) : "—"}</p>

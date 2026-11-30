@@ -63,15 +63,15 @@ function Thread({ threadId, meId, title }) {
         s.sendMessage(threadId, meId, text);
         setText("");
     };
-    return (<Card className="flex h-[70vh] flex-col !p-0">
+    return (<Card className="flex h-[min(70dvh,48rem)] min-h-[24rem] min-w-0 flex-col !p-0">
       <div className="border-b border-slate-100 px-5 py-3 font-extrabold">{title}</div>
-      <div ref={box} className="flex-1 space-y-2 overflow-y-auto p-4">
+      <div ref={box} className="min-h-0 min-w-0 flex-1 space-y-2 overflow-y-auto p-4">
         {msgs.length === 0 && <Empty>No messages yet. Say hello!</Empty>}
         {msgs.map((m) => {
             const mine = m.fromId === meId;
             return (<div key={m.id} className={cn("flex", mine ? "justify-end" : "justify-start")}>
-              <div className={cn("max-w-[75%] rounded-2xl px-4 py-2 text-sm", mine ? "bg-brand-600 text-white" : m.auto ? "bg-sunny-100 text-slate-800" : "bg-slate-100 text-slate-800")}>
-                {m.text}
+              <div className={cn("min-w-0 max-w-[90%] rounded-2xl px-4 py-2 text-sm sm:max-w-[75%]", mine ? "bg-brand-600 text-white" : m.auto ? "bg-sunny-100 text-slate-800" : "bg-slate-100 text-slate-800")}>
+                <p className="whitespace-pre-wrap [overflow-wrap:anywhere]">{m.text}</p>
                 <div className={cn("mt-1 text-[10px]", mine ? "text-white/70" : "text-slate-400")}>
                   {fmtDateTime(m.at)}
                   {m.auto ? " · automated" : ""}
@@ -80,13 +80,13 @@ function Thread({ threadId, meId, title }) {
             </div>);
         })}
       </div>
-      <form className="flex gap-2 border-t border-slate-100 p-3" onSubmit={(e) => {
+      <form className="flex min-w-0 flex-col gap-2 border-t border-slate-100 p-3 sm:flex-row" onSubmit={(e) => {
             e.preventDefault();
             send();
         }}>
-        <Input value={text} onChange={(e) => setText(e.target.value)} placeholder="Type a message…" className="min-h-11"/>
-        <Button type="submit" disabled={!text.trim()} className="min-h-11">
-          <Send className="h-4 w-4"/> Send
+        <Input value={text} onChange={(e) => setText(e.target.value)} placeholder="Type a message…" className="min-h-11 min-w-0 flex-1"/>
+        <Button type="submit" disabled={!text.trim()} className="min-h-11 shrink-0">
+          <Send className="h-4 w-4"/> <span className="sm:hidden">Send</span>
         </Button>
       </form>
     </Card>);
@@ -129,7 +129,7 @@ export function ChatView({ meId, isAdmin }) {
     const activeId = selectedPerson?.id || null;
     return (<>
       <PageHeader title="Messages" subtitle="Conversations are ordered by latest activity. Each name shows the person’s role."/>
-      <div className="grid gap-4 md:grid-cols-[300px_1fr]">
+      <div className="grid min-w-0 gap-4 md:grid-cols-[minmax(0,280px)_minmax(0,1fr)]">
         <Card className="flex max-h-[70vh] min-h-[420px] flex-col !p-2">
           <div className="grid grid-cols-2 gap-1 border-b border-slate-100 p-1">
             {roleTabs.map((tab) => {

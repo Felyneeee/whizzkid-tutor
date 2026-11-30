@@ -6,7 +6,7 @@ import { Calendar } from "@/components/Calendar";
 import { Alert, Badge, Button, Card, Field, Input, cn, peso } from "@/components/ui";
 import { addDays, addMonths, fmtDate, fmtTime, todayISO, weekday } from "@/lib/dates";
 import { HOURS } from "@/lib/constants";
-import { computeRate, expandBookingDates, slotRequestable } from "@/lib/logic";
+import { computeRate, expandBookingDates, slotRequestable, tutorialSlotAllowed } from "@/lib/logic";
 import { useStore } from "@/lib/store";
 
 export function TutorialBooking({ params, tuteeId, onBack }) {
@@ -84,8 +84,7 @@ export function TutorialBooking({ params, tuteeId, onBack }) {
       const recurringDates = expandBookingDates({ type: "recurring", days: [day], start, end });
       available[day] = recurringDates.length > 0 && selectedSubjects.some((subject) =>
         HOURS.some((time) => recurringDates.every((date) => {
-          const dow = weekday(date);
-          if (dow === 0 || ([1, 3, 5].includes(dow) && ["10:00", "10:45"].includes(time))) return false;
+          if (!tutorialSlotAllowed(date, time)) return false;
           return slotRequestable(s.db, date, time, { program: params.program, subject, gradeLevel: params.gradeLevel, modality: params.modality, sessionType: params.sessionType });
         })),
       );
@@ -102,8 +101,7 @@ export function TutorialBooking({ params, tuteeId, onBack }) {
       if (requestedByTutee || scheduledForTutee) return false;
       if (unavailableDateTimes.includes(`${slotKey(day, index)}-${time}-${subject}`)) return false;
       if (unavailableDateTimes.includes(`${date}-${time}-${subject}`)) return false;
-      const dow = weekday(date);
-      if (dow === 0 || ([1, 3, 5].includes(dow) && ["10:00", "10:45"].includes(time))) return false;
+      if (!tutorialSlotAllowed(date, time)) return false;
       const availabilityKey = `${date}|${time}|${subject}`;
       const currentAvailability = serverAvailability?.key === availabilityRequestKey ? serverAvailability.available : null;
       return currentAvailability && Object.hasOwn(currentAvailability, availabilityKey)
@@ -125,11 +123,12 @@ export function TutorialBooking({ params, tuteeId, onBack }) {
     return time && !availability(day, index).includes(time);
   }).some(Boolean));
   const hasMissingTime = sessionSlots.some((slot) => !slot.time);
-  const ready = weeks !== null && !!start && days.length >= 1 && days.length <= 6 && weeklySlotCount >= 1 && weeklySlotCount <= 18 && selectedSubjects.length <= 5
+  const ready = weeks !== null && !!start && start <= bookingDeadline && days.length >= 1 && days.length <= 6 && weeklySlotCount >= 1 && weeklySlotCount <= 18 && selectedSubjects.length <= 5
     && dates.length === days.length * weeks && !hasMissingTime && !hasUnavailableSelectedTime && subjectLimitOk && missingSubjects.length === 0;
   const bookingBlockers = [];
   if (weeks === null) bookingBlockers.push("Choose a cycle length.");
   else if (!start) bookingBlockers.push("Select a day on the calendar to set the first week.");
+  if (start && start > bookingDeadline) bookingBlockers.push("Choose a cycle start date within the next month.");
   if (start && days.length === 0) bookingBlockers.push("Select at least one weekday on the calendar.");
   if (weeklySlotCount > 18) bookingBlockers.push("Choose no more than 18 sessions per week.");
   if (selectedSubjects.length > 5) bookingBlockers.push("Choose no more than five subjects per request.");
@@ -207,8 +206,7 @@ export function TutorialBooking({ params, tuteeId, onBack }) {
     if (cycleReady) return !!weekdayAvailability[weekday(date)];
     if (weeks === null) return false;
     return selectedSubjects.some((subject) => HOURS.some((time) => {
-      const day = weekday(date);
-      if (day === 0 || ([1, 3, 5].includes(day) && ["10:00", "10:45"].includes(time))) return false;
+      if (!tutorialSlotAllowed(date, time)) return false;
       const activeStatuses = ["pending", "approved", "pending_assessment", "assessment_scheduled", "ready_for_matching", "awaiting_admin", "to_pay", "awaiting_payment_approval", "confirmed"];
       if (s.db.bookings.some((booking) => booking.tuteeId === tuteeId && activeStatuses.includes(booking.status) && (booking.sessionSlots || (booking.dates || []).map((bookingDate) => ({ date: bookingDate, time: booking.sessionTimes?.[bookingDate] ?? booking.time }))).some((slot) => slot.date === date && slot.time === time))) return false;
       if (s.db.sessions.some((session) => session.tuteeId === tuteeId && ["scheduled", "needs_reassignment"].includes(session.status) && session.date === date && session.time === time)) return false;
@@ -218,12 +216,12 @@ export function TutorialBooking({ params, tuteeId, onBack }) {
   return <div className="space-y-5">
     <Card><div className="flex flex-wrap items-center gap-2"><h2 className="text-lg font-extrabold">{isAcademic ? "Academic Tutorials" : "Reading Program"}</h2><Badge status={params.modality}/><span className="text-sm text-slate-500">{params.gradeLevel}</span><span className="ml-auto rounded-xl bg-mint-50 px-3 py-1 text-sm font-extrabold text-mint-600">{peso(rate)} / session</span></div><p className="mt-2 text-sm">Subject{selectedSubjects.length > 1 ? "s" : ""}: {selectedSubjects.join(", ")}</p>{onBack && <button onClick={onBack} className="mt-2 text-xs font-bold text-brand-600">← Change details</button>}</Card>
     <Card className="space-y-5 p-5 sm:p-6"><h3 className="text-lg font-extrabold">Choose your schedule</h3>
-      <Field label="Cycle length"><div className="flex flex-wrap gap-2">{[2,3,4].map((n) => <button key={n} type="button" onClick={() => setWeeks(n)} className={cn("rounded-xl border px-4 py-2 text-sm font-bold", weeks === n ? "border-brand-600 bg-brand-600 text-white" : "border-slate-200")}>{n === 4 ? "Month-long (4 weeks)" : `${n}-week cycle`}</button>)}</div>{weeks === null && <p className="mt-1 text-xs text-red-600">Choose a cycle length before selecting dates.</p>}</Field>
+      <Field label="Cycle length"><div className="flex flex-wrap gap-2">{[2,3,4].map((n) => <button key={n} type="button" onClick={() => setWeeks(n)} className={cn("rounded-xl border px-4 py-2 text-sm font-bold", weeks === n ? "border-brand-600 bg-brand-600 text-white" : "border-slate-200")}>{n === 4 ? "Month-long (4 weeks)" : `${n}-week cycle`}</button>)}</div>{weeks === null && <p className="mt-1 text-xs text-red-600">Choose a cycle length before selecting dates.</p>}<p className="mt-2 text-xs text-slate-500">If a selected weekday falls on a Philippine holiday, that session moves to the following week as a make-up.</p></Field>
       <div className="grid gap-5 md:grid-cols-2 md:items-stretch">
         <Calendar selected={dates} onSelect={toggleDay} isDisabled={(date) => {
           const day = weekday(date);
           const selected = selectedDays.includes(day);
-          return weeks === null || date <= todayISO() || date > bookingDeadline || day === 0 || (start && (date < start || date > end)) || (!selected && !calendarDateAvailable(date));
+          return weeks === null || date <= todayISO() || date > bookingDeadline || phHoliday(date) || day === 0 || (start && (date < start || date > end)) || (!selected && !calendarDateAvailable(date));
         }} mark={(date) => date <= todayISO() ? { text: "closed", tone: "slate" } : weeks !== null && weekday(date) !== 0 && (!start || (date >= start && date <= end)) && calendarDateAvailable(date) ? { text: "open", tone: "mint" } : null}/>
         <div className="space-y-4">
           <Field label="First day"><Input type="date" value={firstDate} readOnly/>{weeks !== null && !firstDate && <p className="mt-1 text-xs text-red-600">Select a weekday on the calendar to set the first day.</p>}</Field>

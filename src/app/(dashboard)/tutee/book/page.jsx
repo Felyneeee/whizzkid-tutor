@@ -5,24 +5,12 @@ import { useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useState } from "react";
 import { Calendar } from "@/components/Calendar";
 import { TutorialBooking } from "@/components/TutorialBooking";
-import { Alert, Badge, Button, Card, Chips, Field, PageHeader, ProgramIcon, Select, Textarea, cn, peso } from "@/components/ui";
+import { Alert, Badge, Button, Card, Chips, Field, PageHeader, ProgramIcon, Textarea, cn, peso } from "@/components/ui";
 import { PLAYGROUP_SESSION_RATE, PROGRAMS, READING_SKILLS, SUBJECTS } from "@/lib/constants";
 import { addMonths, ageMonthsFromBirthday, assessmentExpiresAt, fmtDate, fmtTime, isAssessmentOutdated, todayISO } from "@/lib/dates";
-import { cohortSessionDates } from "@/lib/logic";
+import { cohortSessionDates, gradeLevelForProfile } from "@/lib/logic";
 import { useStore } from "@/lib/store";
 import { loadStateWhenRevisionChanges } from "@/lib/state-revision";
-const GRADE_CHOICES = ["Nursery", "Preschool", "Kinder", ...Array.from({ length: 10 }, (_, index) => `Grade ${index + 1}`)];
-const gradeChoiceForProfile = (grade) => {
-    if (GRADE_CHOICES.includes(grade)) return grade;
-    if (grade === "Elementary") return "Grade 1";
-    if (grade === "High School") return "Grade 7";
-    return "";
-};
-const gradeLevelForBooking = (grade) => ({
-    Nursery: "Nursery",
-    Preschool: "Kinder",
-    Kinder: "Kinder",
-}[grade] || (GRADE_CHOICES.includes(grade) && grade.startsWith("Grade ") ? grade : ""));
 function ModalityPicker({ value, onChange }) {
     return (<div className="grid grid-cols-2 gap-2">
       {["online", "face-to-face"].map((m) => (<button key={m} type="button" onClick={() => onChange(m)} className={cn("rounded-xl border-2 p-3 text-sm font-bold capitalize", value === m ? "border-brand-500 bg-brand-50" : "border-slate-200")}>
@@ -83,7 +71,7 @@ function AcademicFlow() {
     const ageMonths = ageMonthsFromBirthday(profile.birthday);
     const eligibleByAge = ageMonths !== null && ageMonths >= 36;
     const [subjects, setSubjects] = useState([SUBJECTS[0]]);
-    const [grade, setGrade] = useState(gradeChoiceForProfile(profile.gradeLevel));
+    const gradeLevel = gradeLevelForProfile(profile.gradeLevel);
     const [modality, setModality] = useState("online");
     const [sessionType, setSessionType] = useState("one-on-one");
     const [needs, setNeeds] = useState("");
@@ -96,12 +84,6 @@ function AcademicFlow() {
       <Field label="Subjects">
         <Chips options={SUBJECTS} value={subjects} multi onChange={(next) => setSubjects(next.slice(0, 5))}/>
       </Field>
-      <Field label="Grade level">
-        <Select value={grade} onChange={(e) => setGrade(e.target.value)}>
-          <option value="">Select…</option>
-          {GRADE_CHOICES.map((g) => (<option key={g}>{g}</option>))}
-        </Select>
-      </Field>
       <Field label="Modality">
         <ModalityPicker value={modality} onChange={setModality}/>
       </Field>
@@ -111,7 +93,7 @@ function AcademicFlow() {
       <Field label="Learning needs / areas of difficulty">
         <Textarea value={needs} onChange={(e) => setNeeds(e.target.value)} placeholder="e.g. struggles with fractions, needs help with reading comprehension…"/>
       </Field>
-      <Button disabled={!eligibleByAge || !grade || !subjects.length} onClick={() => setParams({ program: "academic", subject: subjects[0], subjects, gradeLevel: gradeLevelForBooking(grade), modality, sessionType, learningNeeds: needs })}>Proceed to booking & matching</Button>
+      <Button disabled={!eligibleByAge || !gradeLevel || !subjects.length} onClick={() => setParams({ program: "academic", subject: subjects[0], subjects, gradeLevel, modality, sessionType, learningNeeds: needs })}>Proceed to booking & matching</Button>
     </Card>);
 }
 /* ---------------- Reading ---------------- */
@@ -145,7 +127,7 @@ function ReadingFlow() {
       <Card className="max-w-xl space-y-4">
         <Field label="Modality"><ModalityPicker value={modality} onChange={setModality}/></Field>
         <Field label="Reading goals or areas of concern" hint={`Areas include: ${READING_SKILLS.join(", ")}`}><Textarea value={needs} onChange={(e) => setNeeds(e.target.value)} placeholder="Tell us what your child would like help with…"/></Field>
-        <Button disabled={!eligibleByAge || !gradeLevelForBooking(gradeChoiceForProfile(profile.gradeLevel))} onClick={() => setParams({ program: "reading", subject: "Reading", gradeLevel: gradeLevelForBooking(gradeChoiceForProfile(profile.gradeLevel)), modality, learningNeeds: needs })}>Choose schedule</Button>
+        <Button disabled={!eligibleByAge || !gradeLevelForProfile(profile.gradeLevel)} onClick={() => setParams({ program: "reading", subject: "Reading", gradeLevel: gradeLevelForProfile(profile.gradeLevel), modality, learningNeeds: needs })}>Choose schedule</Button>
       </Card>
     </div>);
 }
@@ -253,7 +235,7 @@ function PlaygroupFlow() {
                   <div className="min-w-0">
                     <div className="font-extrabold">{c.label}</div>
                     <div className="mt-1 text-xs text-slate-500">{fmtDate(dates[0])} until {fmtDate(dates[dates.length - 1])}</div>
-                    <div className="mt-1 text-xs text-slate-500">Mon | Wed | Fri · {dates.length} sessions · {fmtTime(c.time || "10:00")}</div>
+                    <div className="mt-1 text-xs text-slate-500">Mon | Wed | Fri · {dates.length} sessions · {fmtTime(c.time || "10:00")}–11:30 AM</div>
                   </div>
                   <span className={`shrink-0 rounded-full px-4 py-2 text-xs font-extrabold ${left > 0 && !playgroupConflict ? "bg-mint-100 text-mint-700" : "bg-coral-100 text-coral-600"}`}>{enrolled ? "Already booked" : playgroupConflict ? "Schedule conflict" : left > 0 ? `${left} Slots Available` : "Full"}</span>
                 </div>

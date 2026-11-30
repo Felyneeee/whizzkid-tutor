@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useState } from "react";
 import { Calendar } from "@/components/Calendar";
+import { phHoliday } from "@/lib/constants";
 import { Badge, Button, Card, Empty, PageHeader, cn } from "@/components/ui";
 import { addDays, firstName, fmtDate, fmtTime, todayISO, weekday } from "@/lib/dates";
 import { onApprovedLeave } from "@/lib/logic";
@@ -81,7 +82,7 @@ export default function TutorCalendar() {
           <div className="mt-4 flex flex-wrap justify-center gap-x-4 gap-y-2 border-t border-slate-100 pt-4 text-[11px] font-semibold text-slate-700 sm:text-xs">
             {[["brand", "Sessions"], ["mint", "Playgroup Class"], ["coral", "Approved Leave"]].map(([tone, label]) => <span key={tone} className="flex items-center gap-2"><i className={cn("h-2.5 w-2.5 rounded-full", tone === "brand" ? "bg-brand-600" : tone === "mint" ? "bg-mint-600" : "bg-coral-500")}/>{label}</span>)}
           </div>
-          <Card className="mt-4 !p-4"><div className="flex items-center justify-between gap-3"><span className="text-xs font-bold uppercase tracking-wide text-slate-500">{weekdayNames[weekday(sel)]}</span><span className={`text-base font-extrabold ${onApprovedLeave(s.db, id, sel) ? "text-orange-600" : "text-slate-700"}`}>{onApprovedLeave(s.db, id, sel) ? "On Leave" : workingOnDate(sel) && weekdayNames[weekday(sel)] !== "Sunday" ? "Working day" : "Day off"}</span></div></Card>
+          <Card className="mt-4 !p-4"><div className="flex items-center justify-between gap-3"><span className="text-xs font-bold uppercase tracking-wide text-slate-500">{weekdayNames[weekday(sel)]}</span><span className={`text-base font-extrabold ${phHoliday(sel) || onApprovedLeave(s.db, id, sel) ? "text-orange-600" : "text-slate-700"}`}>{phHoliday(sel) || (onApprovedLeave(s.db, id, sel) ? "On Leave" : workingOnDate(sel) && weekdayNames[weekday(sel)] !== "Sunday" ? "Working day" : "Day off")}</span></div>{phHoliday(sel) && <p className="mt-1 text-sm text-slate-600">Philippine holiday · Sessions are not scheduled.</p>}</Card>
         </Card>
         <div className="space-y-3">
           <h2 className="font-extrabold">{fmtDate(sel)}</h2>
@@ -99,7 +100,7 @@ export default function TutorCalendar() {
             const cohort = s.db.cohorts.find((item) => item.id === cohortId);
             const time = cohort?.time || bookings[0]?.time || "10:00";
             const students = bookings.map((booking) => nm(booking.tuteeId)).join(", ");
-            return <Card key={`playgroup-${key}`} className="!p-4 border-mint-200 bg-mint-50/40"><div className="flex items-center justify-between"><div className="font-bold">{fmtTime(time)} · {cohort?.label || "Playgroup"} · {bookings.length}/6 students</div><Badge status="confirmed">Confirmed</Badge></div><div className="mt-1 text-sm text-slate-500">{fmtTime(time)} · {cohort?.modality || "Face-to-Face"}</div><div className="mt-1 text-xs text-slate-500">{students}</div></Card>;
+            return <Card key={`playgroup-${key}`} className="!p-4 border-mint-200 bg-mint-50/40"><div className="flex items-center justify-between"><div className="font-bold">{fmtTime(time)}–11:30 AM · {cohort?.label || "Playgroup"} · {bookings.length}/6 students</div><Badge status="confirmed">Confirmed</Badge></div><div className="mt-1 text-sm text-slate-500">{fmtTime(time)}–11:30 AM · {cohort?.modality || "Face-to-Face"}</div><div className="mt-1 text-xs text-slate-500">{students}</div></Card>;
           })}
         </div>
       </div>

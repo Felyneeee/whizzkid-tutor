@@ -1,8 +1,8 @@
 import "server-only";
 import { ADMIN_ID } from "@/lib/seed";
 import { ageFromBirthday, firstName, nowISO, todayISO, uid, fmtDate, fmtTime, addDays, addMonths, rangeDates, weekday, isAssessmentOutdated } from "@/lib/dates";
-import { cohortSessionDates, computeRate, matchTutors, onApprovedLeave, tutorBusy, tutorFreeOn, tutorQualifies, approvedSlot, tutorWorksPlaygroupDate, slotOccupied, slotRequestable } from "@/lib/logic";
-import { HOURS, PLAYGROUP_SESSION_RATE, SUBJECTS } from "@/lib/constants";
+import { cohortSessionDates, computeRate, gradeLevelForProfile, matchTutors, onApprovedLeave, tutorBusy, tutorFreeOn, tutorQualifies, approvedSlot, tutorWorksPlaygroupDate, slotOccupied, slotRequestable } from "@/lib/logic";
+import { HOURS, PLAYGROUP_SESSION_RATE, SUBJECTS, phHoliday } from "@/lib/constants";
 
 export function createBusinessActions({ get, mutate, actorId }) {
   const nextBookingId = (state, program) => {
@@ -33,7 +33,7 @@ export function createBusinessActions({ get, mutate, actorId }) {
       if (session.tutorId !== tutorId || session.date !== date || !["scheduled", "needs_reassignment"].includes(session.status) || session.bookingId === ignoreBookingId) return false;
       const [hour, minute] = session.time.split(":").map(Number);
       const start = hour * 60 + minute;
-      const end = start + (Number(session.durationMinutes) || 45);
+      const end = start + (Number(session.durationMinutes) || 60);
       return start < 690 && end > 600;
     });
     const overlappingCohort = d.bookings.some((booking) => booking.cohortId !== ignoreCohortId && ["pending", "approved", "confirmed", "awaiting_admin", "to_pay", "awaiting_payment_approval"].includes(booking.status) && (booking.tutorAssignments?.[date] === tutorId || (!booking.tutorAssignments && booking.tutorId === tutorId && booking.dates.includes(date))));
@@ -147,6 +147,13 @@ export function createBusinessActions({ get, mutate, actorId }) {
           return { ok: false, error: "Choose today or a future date for the assessment." };
       if (!/^09:(00|15|30|45)$/.test(String(time)))
           return { ok: false, error: "Initial assessments must be scheduled between 9:00 AM and 10:00 AM." };
+      if (phHoliday(date)) return { ok: false, error: `${phHoliday(date)} is a Philippine holiday. Choose another assessment date.` };
+      const firstRequestedSession = get().bookings
+          .filter((booking) => booking.program === "reading" && booking.assessmentId === id && !["cancelled", "rejected", "expired", "terminated"].includes(booking.status))
+          .flatMap((booking) => booking.sessionSlots || (booking.dates || []).map((sessionDate) => ({ date: sessionDate, time: booking.sessionTimes?.[sessionDate] ?? booking.time })))
+          .sort((a, b) => `${a.date}${a.time}`.localeCompare(`${b.date}${b.time}`))[0];
+      if (firstRequestedSession && `${date}${time}` >= `${firstRequestedSession.date}${firstRequestedSession.time}`)
+          return { ok: false, error: `Schedule the initial assessment before the first requested session (${fmtDate(firstRequestedSession.date)} at ${fmtTime(firstRequestedSession.time)}).` };
       if (!get().assessments.some((x) => x.id === id && x.status === "pending_admin_scheduling"))
           return { ok: false, error: "This assessment request is no longer awaiting scheduling." };
       if (get().assessments.some((x) => x.id !== id && x.status === "booked" && x.date === date && x.time === time))
@@ -169,9 +176,13 @@ export function createBusinessActions({ get, mutate, actorId }) {
       return { ok: true };
   },
   completeAssessment(id, v) {
-      const assessment = get().assessments.find((x) => x.id === id && x.status === "booked");
+      const d = get();
+      const assessment = d.assessments.find((x) => x.id === id && x.status === "booked");
       if (!assessment)
           return { ok: false, error: "Only a scheduled initial assessment can be completed." };
+      const linkedBookings = d.bookings.filter((booking) => booking.program === "reading" && booking.assessmentId === assessment.id && !["cancelled", "rejected", "expired", "terminated"].includes(booking.status));
+      if (!linkedBookings.length || linkedBookings.some((booking) => booking.paymentStatus !== "paid"))
+          return { ok: false, error: "Payment must be approved before entering initial assessment results." };
       const readingLevel = typeof v?.readingLevel === "string" ? v.readingLevel.trim() : "";
       const results = typeof v?.results === "string" ? v.results.trim() : "";
       const learningNeeds = typeof v?.learningNeeds === "string" ? v.learningNeeds.trim() : "";
@@ -289,16 +300,22 @@ export function createBusinessActions({ get, mutate, actorId }) {
   },
   submitTutorialBooking(v) {
       const d = get();
+      const profileGrade = gradeLevelForProfile(d.tutees.find((tutee) => tutee.userId === v.tuteeId)?.gradeLevel);
+      if (!profileGrade) return { ok: false, error: "Set a valid grade level in the tutee profile before booking." };
+      v.gradeLevel = profileGrade;
       if (!v.dates.length || !v.time)
           return { ok: false, error: "Choose at least one date and time." };
       if (v.dates.some((date) => weekday(date) === 0))
           return { ok: false, error: "Sunday is closed. Please choose another day." };
+      if (v.dates.some((date) => phHoliday(date))) return { ok: false, error: "Sessions cannot be booked on Philippine holidays." };
       v.sessionType = v.program === "academic" && v.sessionType === "group" ? "group" : "one-on-one";
       if (v.program === "reading") v.sessionType = "one-on-one";
       if (v.dates.some((date) => date < todayISO()))
           return { ok: false, error: "Past dates cannot be booked. Please choose a future date." };
-      if (v.dates.some((date) => date > addMonths(todayISO(), 1)))
+      if (v.program !== "academic" && v.dates.some((date) => date > addMonths(todayISO(), 1)))
           return { ok: false, error: "Sessions can only be booked within the next month." };
+      if (v.program === "academic" && (v.recurrence?.start > addMonths(todayISO(), 1) || v.dates.some((date) => date > addDays(v.recurrence?.end || todayISO(), 28))))
+          return { ok: false, error: "Choose a cycle start date within the next month. Holiday make-up sessions may extend up to four weeks beyond the cycle." };
       const requestedSlots = v.sessionSlots || v.dates.map((date) => ({ date, time: v.sessionTimes?.[date] ?? v.time }));
       const activeStatuses = ["pending", "approved", "pending_assessment", "assessment_scheduled", "ready_for_matching", "awaiting_admin", "to_pay", "awaiting_payment_approval", "confirmed"];
       const overlapsBooking = d.bookings.some((booking) => booking.tuteeId === v.tuteeId && activeStatuses.includes(booking.status) && (booking.sessionSlots || booking.dates.map((date) => ({ date, time: booking.sessionTimes?.[date] ?? booking.time }))).some((existing) => requestedSlots.some((requested) => existing.date === requested.date && existing.time === requested.time)));
@@ -308,6 +325,7 @@ export function createBusinessActions({ get, mutate, actorId }) {
       if (v.program === "academic") {
           const cycleWeeks = v.recurrence?.cycleWeeks;
           const slots = v.sessionSlots;
+          const expectedDates = expandBookingDates({ type: "recurring", days: v.recurrence?.days, start: v.recurrence?.start, end: v.recurrence?.end });
           const templates = new Map((slots || []).map((slot) => [slot.seriesKey, slot]));
           const perDate = new Map();
           for (const slot of slots || []) perDate.set(slot.date, (perDate.get(slot.date) || 0) + 1);
@@ -319,7 +337,7 @@ export function createBusinessActions({ get, mutate, actorId }) {
             const key = `${slot.day}|${slot.subject}`;
             perDaySubject.set(key, (perDaySubject.get(key) || 0) + 1);
           }
-          if (!Array.isArray(slots) || !slots.length || !maxSessions || slots.length > maxSessions || v.dates.length < 1 || [...perDate.values()].some((count) => count > 3) || new Set(slots.map((slot) => `${slot.date}|${slot.time}`)).size !== slots.length || new Set(slots.map((slot) => slot.date)).size !== v.dates.length || !v.recurrence || !Array.isArray(v.recurrence.days) || v.recurrence.days.length < 1 || v.recurrence.days.length > 6 || v.dates.length !== v.recurrence.days.length * cycleWeeks || slots.length !== templates.size * cycleWeeks || templates.size > 18 || [...perDay.values()].some((count) => count > 3) || [...perDaySubject.values()].some((count) => count > 2) || !Array.isArray(v.subjects) || v.subjects.length < 1 || v.subjects.length > 5 || v.subjects.some((subject) => !SUBJECTS.includes(subject)) || new Set(v.subjects).size !== v.subjects.length || slots.some((slot) => !slot.seriesKey || !v.dates.includes(slot.date) || !HOURS.includes(slot.time) || !SUBJECTS.includes(slot.subject) || !v.subjects.includes(slot.subject) || templates.get(slot.seriesKey)?.subject !== slot.subject || templates.get(slot.seriesKey)?.time !== slot.time || templates.get(slot.seriesKey)?.day !== slot.day))
+          if (!Array.isArray(slots) || !slots.length || !maxSessions || slots.length > maxSessions || v.dates.length < 1 || [...perDate.values()].some((count) => count > 3) || new Set(slots.map((slot) => `${slot.date}|${slot.time}`)).size !== slots.length || new Set(slots.map((slot) => slot.date)).size !== v.dates.length || !v.recurrence || !Array.isArray(v.recurrence.days) || v.recurrence.days.length < 1 || v.recurrence.days.length > 6 || JSON.stringify([...v.dates].sort()) !== JSON.stringify(expectedDates) || slots.length !== [...templates.values()].reduce((total, template) => total + v.dates.filter((date) => weekday(date) === template.day).length, 0) || templates.size > 18 || [...perDay.values()].some((count) => count > 3) || [...perDaySubject.values()].some((count) => count > 2) || !Array.isArray(v.subjects) || v.subjects.length < 1 || v.subjects.length > 5 || v.subjects.some((subject) => !SUBJECTS.includes(subject)) || new Set(v.subjects).size !== v.subjects.length || slots.some((slot) => !slot.seriesKey || !v.dates.includes(slot.date) || !HOURS.includes(slot.time) || !SUBJECTS.includes(slot.subject) || !v.subjects.includes(slot.subject) || templates.get(slot.seriesKey)?.subject !== slot.subject || templates.get(slot.seriesKey)?.time !== slot.time || templates.get(slot.seriesKey)?.day !== slot.day))
               return { ok: false, error: "Choose 1–3 sessions per day and no more than 18 per week, with at most two sessions for the same subject per day and five subjects per request." };
       }
       if (v.program === "reading" && (!Array.isArray(v.sessionSlots) || v.sessionSlots.length !== v.dates.length || v.sessionSlots.some((slot) => !v.dates.includes(slot.date) || slot.subject !== "Reading" || !HOURS.includes(slot.time) || slot.time !== v.sessionTimes?.[slot.date])))
@@ -817,6 +835,7 @@ export function createBusinessActions({ get, mutate, actorId }) {
       const bookings = bookingIds.map((id) => d.bookings.find((entry) => entry.id === id));
       const first = bookings[0];
       if (!first || first.program !== "reading" || bookings.some((booking) => !booking || booking.program !== "reading" || !["ready_for_matching", "to_pay", "awaiting_payment_approval", "confirmed"].includes(booking.status) || booking.tuteeId !== first.tuteeId || booking.assessmentId !== first.assessmentId || booking.scheduleProposal)) return { ok: false, error: "This Reading Program assignment is no longer ready for matching." };
+      if (bookings.some((booking) => booking.paymentStatus !== "paid")) return { ok: false, error: "Payment must be approved before assigning a Reading tutor." };
       if (!d.assessments.some((entry) => entry.id === first.assessmentId && entry.tuteeId === first.tuteeId && entry.status === "completed" && !isAssessmentOutdated(entry))) return { ok: false, error: "Complete a current initial assessment before confirming a tutor." };
       const tutor = d.tutors.find((entry) => entry.userId === tutorId);
       const slotMap = new Map();
@@ -874,6 +893,7 @@ export function createBusinessActions({ get, mutate, actorId }) {
           return { ok: false, error: "Booking not found." };
       if (b.status !== (b.program === "reading" ? "ready_for_matching" : "awaiting_admin"))
           return { ok: false, error: "Only pending requests can be assigned." };
+      if (b.program === "reading" && b.paymentStatus !== "paid") return { ok: false, error: "Payment must be approved before assigning a Reading tutor." };
       if (b.scheduleProposal)
           return { ok: false, error: "Wait for the tutee to approve or decline the proposed schedule first." };
       const t = d.tutors.find((x) => x.userId === tutorId);

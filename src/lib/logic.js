@@ -1,5 +1,16 @@
-import { BASE_RATES, FACE_TO_FACE_PREMIUM, HOURS, PLAYGROUP_SESSION_RATE, bandOf, } from "./constants";
+import { BASE_RATES, FACE_TO_FACE_PREMIUM, GRADE_LEVELS, HOURS, PLAYGROUP_SESSION_RATE, bandOf, phHoliday } from "./constants";
 import { addDays, parseISO, rangeDates, todayISO, weekday } from "./dates";
+export function gradeLevelForProfile(grade) {
+    if (grade === "Preschool" || grade === "Kinder") return "Kinder";
+    if (grade === "Elementary") return "Grade 1";
+    if (grade === "High School") return "Grade 7";
+    return GRADE_LEVELS.includes(grade) ? grade : "";
+}
+export function tutorialSlotAllowed(date, time) {
+    if (!HOURS.includes(time) || weekday(date) === 0 || phHoliday(date)) return false;
+    const day = weekday(date);
+    return ![1, 3, 5].includes(day) || time >= "12:00";
+}
 // ---------- Rates ----------
 export function computeRate(program, grade, modality) {
     if (program === "playgroup")
@@ -19,9 +30,20 @@ export function expandBookingDates(opts) {
         return opts.date ? [opts.date] : [];
     if (!opts.start || !opts.end || !opts.days?.length)
         return [];
-    // `start` is the first schedule day, not merely the start of a calendar
-    // week. Never backfill an earlier selected weekday in that first week.
-    return rangeDates(opts.start, opts.end).filter((d) => d >= opts.start && opts.days.includes(weekday(d)));
+    // Keep the requested number of sessions for every selected weekday. A
+    // holiday occurrence is made up on that weekday in the following week.
+    const weeks = Math.max(1, Math.floor((new Date(`${opts.end}T00:00:00Z`) - new Date(`${opts.start}T00:00:00Z`)) / 604800000) + 1);
+    const dates = [];
+    for (const day of opts.days) {
+        let next = rangeDates(opts.start, addDays(opts.start, 6)).find((date) => weekday(date) === day);
+        if (!next) next = addDays(opts.start, (day - weekday(opts.start) + 7) % 7);
+        for (let index = 0; index < weeks; index += 1) {
+            while (phHoliday(next)) next = addDays(next, 7);
+            dates.push(next);
+            next = addDays(next, 7);
+        }
+    }
+    return dates.sort();
 }
 // ---------- Leave / availability / sessions ----------
 export function onApprovedLeave(db, tutorId, date) {
@@ -72,6 +94,7 @@ function groupSlotMatchesFirstStudent(db, date, time, options) {
 }
 /** Center slot capacity is derived from eligible tutors; pending requests reserve seats. */
 export function remainingCapacity(db, date, time, options = {}, ignoreBookingId, ignoreSessionId) {
+    if (!tutorialSlotAllowed(date, time)) return 0;
     const program = options.program ?? "academic";
     const sessionType = options.sessionType ?? "one-on-one";
     const modality = options.modality ?? "online";
@@ -93,6 +116,7 @@ export function slotOccupied(db, date, time, ignoreBookingId, ignoreSessionId, o
 }
 /** A request can be held pending when no eligible tutor has opened that slot yet. */
 export function slotRequestable(db, date, time, options = {}, ignoreBookingId) {
+    if (!tutorialSlotAllowed(date, time)) return false;
     const base = { program: options.program ?? "academic", subject: options.subject ?? "English", gradeLevel: options.gradeLevel ?? "Grade 1", modality: options.modality ?? "online", sessionType: options.sessionType ?? "one-on-one" };
     if (!groupSlotMatchesFirstStudent(db, date, time, base)) return false;
     const hasEligibleTutor = db.tutors.some((tutor) => tutorQualifies(tutor, base) && approvedSlot(db, tutor.userId, date, time, base.modality) && !onApprovedLeave(db, tutor.userId, date));
@@ -101,7 +125,7 @@ export function slotRequestable(db, date, time, options = {}, ignoreBookingId) {
     return hasEligibleTutor ? !slotOccupied(db, date, time, ignoreBookingId, undefined, base) : true;
 }
 export function hasOpenSlot(db, date) {
-    return HOURS.some((time) => !slotOccupied(db, date, time));
+    return !phHoliday(date) && HOURS.some((time) => !slotOccupied(db, date, time));
 }
 // ---------- Ratings ----------
 export function tutorRating(db, tutorId) {
@@ -181,9 +205,10 @@ export function matchTutors(db, p) {
 }
 /** Time slots on a date with number of compatible tutors who are free. */
 export function timesForDate(db, base, date) {
+    if (phHoliday(date)) return [];
     const day = weekday(date);
     const hours = day === 1 || day === 3 || day === 5
-        ? ["12:00", "12:45", "13:30", "14:15", "15:00", "15:45", "16:30", "17:15"]
+        ? ["12:00", "13:00", "14:00", "15:00", "16:00", "17:00"]
         : day === 2 || day === 4 || day === 6 ? HOURS : [];
     return hours.map((time) => {
         return { time, count: remainingCapacity(db, date, time, base) };
@@ -211,7 +236,7 @@ export function cohortSessionDates(c) {
     let cur = c.startDate;
     let guard = 0;
     while (dates.length < c.sessionsCount && guard++ < 120) {
-        if (c.weekdays.includes(weekday(cur)))
+        if (c.weekdays.includes(weekday(cur)) && !phHoliday(cur))
             dates.push(cur);
         cur = addDays(cur, 1);
     }

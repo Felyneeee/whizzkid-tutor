@@ -5,7 +5,7 @@ import { Empty, FilterPopover, FilterTrigger, Input, PageHeader, ProfileModal, T
 import { fmtDate } from "@/lib/dates";
 import { useStore } from "@/lib/store";
 
-const enrolledStatuses = new Set(["active", "confirmed", "booked", "completed", "paid", "released"]);
+const enrolledStatuses = new Set(["active", "confirmed", "booked", "paid", "released"]);
 const createdLabel = (value) => value ? new Date(value).toLocaleString("en-PH", { dateStyle: "long", timeStyle: "short" }) : "—";
 
 export default function TuteeRecords() {
@@ -19,12 +19,14 @@ export default function TuteeRecords() {
   const userOf = useCallback((id) => s.db.users.find((user) => user.id === id), [s.db.users]);
   const tutees = useMemo(() => s.db.tutees.filter((tutee) => {
     const matchesQuery = `${tutee.fullName} ${userOf(tutee.userId)?.email || ""}`.toLowerCase().includes(q.toLowerCase());
-    const hasEnrollment = s.db.bookings.some((booking) => booking.tuteeId === tutee.userId && enrolledStatuses.has(booking.status));
-    const hasBookedSession = s.db.bookings.some((booking) => booking.tuteeId === tutee.userId);
+    const hasEnrollment = s.db.bookings.some((booking) => booking.tuteeId === tutee.userId && enrolledStatuses.has(booking.status))
+      || s.db.sessions.some((session) => session.tuteeId === tutee.userId && ["scheduled", "needs_reassignment"].includes(session.status));
+    const previouslyEnrolled = s.db.sessions.some((session) => session.tuteeId === tutee.userId && session.status === "completed")
+      || s.db.bookings.some((booking) => booking.tuteeId === tutee.userId && booking.status === "completed");
     const matchesFilter = filter === "all"
       || (filter === "enrolled" && hasEnrollment)
-      || (filter === "previous" && hasBookedSession && !hasEnrollment)
-      || (filter === "not-enrolled" && !hasBookedSession);
+      || (filter === "previous" && previouslyEnrolled && !hasEnrollment)
+      || (filter === "not-enrolled" && !hasEnrollment && !previouslyEnrolled);
     return matchesQuery && matchesFilter;
   }).sort((a, b) => {
     if (sortBy.startsWith("name")) {
@@ -46,7 +48,8 @@ export default function TuteeRecords() {
   const latestCompletedSession = tee ? s.db.sessions
     .filter((session) => session.tuteeId === tee.userId && session.status === "completed")
     .sort((a, b) => `${b.date || ""}${b.time || ""}`.localeCompare(`${a.date || ""}${a.time || ""}`))[0] : null;
-  const hasEnrollment = (tutee) => s.db.bookings.some((booking) => booking.tuteeId === tutee.userId && enrolledStatuses.has(booking.status));
+  const hasEnrollment = (tutee) => s.db.bookings.some((booking) => booking.tuteeId === tutee.userId && enrolledStatuses.has(booking.status))
+    || s.db.sessions.some((session) => session.tuteeId === tutee.userId && ["scheduled", "needs_reassignment"].includes(session.status));
   const closeProfile = () => setSelected(null);
 
   return <>
@@ -64,11 +67,12 @@ export default function TuteeRecords() {
     {!tutees.length ? <Empty>No tutees found.</Empty> : <Table head={["Name", "Grade", "Age", "Email", "Contact", "Date Account Created", "Status", ""]}>
       {tutees.map((tutee) => {
         const enrolled = hasEnrollment(tutee);
-        const hasBookedSession = s.db.bookings.some((booking) => booking.tuteeId === tutee.userId);
-        const status = enrolled ? "Currently Enrolled" : hasBookedSession ? "Previously Enrolled" : "Not enrolled yet";
+        const previouslyEnrolled = s.db.sessions.some((session) => session.tuteeId === tutee.userId && session.status === "completed")
+          || s.db.bookings.some((booking) => booking.tuteeId === tutee.userId && booking.status === "completed");
+        const status = enrolled ? "Currently Enrolled" : previouslyEnrolled ? "Previously Enrolled" : "Not enrolled yet";
         return <tr key={tutee.userId} className="bg-white hover:bg-slate-50">
           <Td className="font-medium">{tutee.fullName || "(incomplete)"}</Td><Td>{tutee.gradeLevel || "—"}</Td><Td>{tutee.age != null ? `${tutee.age} y/o` : "—"}</Td><Td>{userOf(tutee.userId)?.email || "—"}</Td><Td>{tutee.contact || "—"}</Td><Td className="whitespace-nowrap">{createdLabel(userOf(tutee.userId)?.createdAt)}</Td>
-          <Td><span className={`inline-flex whitespace-nowrap rounded-full px-3 py-1 text-xs font-bold ${enrolled ? "bg-mint-100 text-mint-600" : hasBookedSession ? "bg-brand-100 text-brand-700" : "bg-slate-100 text-slate-600"}`}>{status}</span></Td>
+          <Td><span className={`inline-flex whitespace-nowrap rounded-full px-3 py-1 text-xs font-bold ${enrolled ? "bg-mint-100 text-mint-600" : previouslyEnrolled ? "bg-brand-100 text-brand-700" : "bg-slate-100 text-slate-600"}`}>{status}</span></Td>
           <Td><button onClick={() => setSelected(tutee.userId)} className="whitespace-nowrap rounded-xl bg-brand-600 px-4 py-1.5 text-xs font-bold text-white hover:bg-brand-700">View Profile</button></Td>
         </tr>;
       })}

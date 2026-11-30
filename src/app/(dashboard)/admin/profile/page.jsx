@@ -3,7 +3,7 @@
 import Image from "next/image";
 import { Check, Pencil, UserRound, X } from "lucide-react";
 import { useEffect, useState } from "react";
-import { Alert, Button, Field, Input } from "@/components/ui";
+import { Alert, Button, Field, Input, NumericPhoneInput } from "@/components/ui";
 import { readFileAsDataURL } from "@/lib/files";
 import { ageFromBirthday } from "@/lib/dates";
 import { useStore } from "@/lib/store";
@@ -104,20 +104,21 @@ export default function AdminProfilePage() {
 
     {editing ? <section className="relative mt-28 rounded-2xl bg-white px-6 pb-8 pt-6 shadow-sm sm:px-12">
       <div className="absolute -top-24 left-1/2 -translate-x-1/2"><Avatar photo={form.photo} onChange={changePhoto}/></div>
-      <div className="mb-10 flex flex-wrap items-center justify-center gap-2 sm:justify-end"><Button size="sm" disabled={saving} onClick={cancel} className="rounded-2xl bg-slate-200 text-slate-700 hover:bg-slate-300">Cancel</Button><Button disabled={saving} onClick={save} className="min-w-44 rounded-2xl bg-brand-600 hover:bg-brand-700">{saving ? "Saving…" : "Save Profile"}</Button></div>
+      <div className="mb-6 mt-20 flex flex-wrap justify-center gap-2 sm:mb-8 sm:justify-end"><Button disabled={saving} onClick={cancel} className="min-w-0 flex-1 rounded-2xl bg-slate-200 text-slate-700 hover:bg-slate-300 sm:flex-none sm:min-w-32">Cancel</Button><Button disabled={saving} onClick={save} className="min-w-0 flex-1 rounded-2xl bg-brand-600 hover:bg-brand-700 sm:flex-none sm:min-w-44">{saving ? "Saving…" : "Save Profile"}</Button></div>
       <div className="border-l-4 border-slate-100 pl-5 sm:pl-6">
         <div className="grid gap-x-5 gap-y-4 sm:grid-cols-2">
           <Field label="Full name"><Input value={form.fullName} onChange={set("fullName")} className="rounded-2xl py-3"/></Field>
           <Field label="Age"><Input type="number" min="0" max="120" value={form.age} onChange={set("age")} className="rounded-2xl py-3"/></Field>
-          <Field label="Contact"><Input value={form.contact} onChange={set("contact")} className="rounded-2xl py-3"/></Field>
+          <Field label="Contact"><NumericPhoneInput value={form.contact} onChange={(contact) => setForm((current) => ({ ...current, contact }))} className="rounded-2xl py-3"/></Field>
           <Field label="Birthday"><Input type="date" value={form.birthday} onChange={set("birthday")} className="rounded-2xl py-3"/></Field>
         </div>
       </div>
       {error && <div className="mt-5"><Alert kind="error">{error}</Alert></div>}
     </section> : <section className="relative mt-24 rounded-2xl bg-white shadow-sm">
       <div className="absolute -top-16 left-1/2 -translate-x-1/2"><Avatar photo={form.photo} onChange={changePhoto}/></div>
-      <div className="relative z-10 flex justify-end px-6 pt-6 sm:px-12"><Button onClick={() => setEditing(true)} className="min-w-44 rounded-2xl bg-brand-600 hover:bg-brand-700">Edit Profile</Button></div>
-      <div className="px-6 pb-5 pt-12 text-center"><h2 className="text-2xl font-bold text-[#5d5b5a]">{form.fullName || "Administrator"}</h2><p className="mt-1 text-lg font-semibold text-slate-400">Admin</p></div>
+      <div className="relative z-10 hidden justify-end px-6 pt-6 sm:flex sm:px-12"><Button onClick={() => setEditing(true)} className="min-w-44 rounded-2xl bg-brand-600 hover:bg-brand-700">Edit Profile</Button></div>
+      <div className="px-6 pb-5 pt-28 text-center sm:pt-12"><h2 className="text-2xl font-bold text-[#5d5b5a]">{form.fullName || "Administrator"}</h2><p className="mt-1 text-lg font-semibold text-slate-400">Admin</p></div>
+      <div className="relative z-10 mb-5 flex justify-center px-6 sm:hidden"><Button onClick={() => setEditing(true)} className="min-w-44 rounded-2xl bg-brand-600 hover:bg-brand-700">Edit Profile</Button></div>
       <div className="rounded-b-2xl bg-brand-600 px-8 py-5 text-white sm:px-12">
         <p><b>Birthday:</b> <span className="ml-2">{birthdayLabel}</span></p>
         <p><b>Age:</b> <span className="ml-2">{age || "Not provided"}{age ? " y/o" : ""}</span></p>

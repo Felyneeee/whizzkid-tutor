@@ -3,7 +3,7 @@
 import Image from "next/image";
 import { BookOpen, Check, CloudUpload, FileText, GraduationCap, Pencil, UserRound, X } from "lucide-react";
 import { useEffect, useState } from "react";
-import { Alert, Button, Chips, Field, Input } from "@/components/ui";
+import { Alert, Button, Chips, Field, Input, NumericPhoneInput } from "@/components/ui";
 import { SUBJECTS } from "@/lib/constants";
 import { ageFromBirthday } from "@/lib/dates";
 import { openPdfDataUrl, readFileAsDataURL, readPdfAsDataURL } from "@/lib/files";
@@ -125,13 +125,12 @@ export default function TutorProfilePage() {
 
     {editing ? <section className="relative mt-28 rounded-2xl bg-white px-6 pb-6 pt-6 shadow-sm sm:px-12">
       <div className="absolute -top-24 left-1/2 -translate-x-1/2"><Avatar photo={photo} large/><label className="absolute -bottom-1 -right-1 z-10 grid h-8 w-8 cursor-pointer place-items-center rounded-lg bg-white text-slate-600 shadow" aria-label="Change profile photo"><Pencil className="h-5 w-5"/><input className="sr-only" type="file" accept="image/*" onChange={(e) => up(e.target.files?.[0], "photo")}/></label></div>
-      <div className="mb-8 hidden flex-wrap items-center justify-center gap-2 sm:flex sm:justify-end"><Button size="sm" disabled={saving} onClick={cancel} className="rounded-2xl bg-slate-200 text-slate-700 hover:bg-slate-300">Cancel</Button><Button disabled={saving} onClick={save} className="min-w-44 bg-brand-600 hover:bg-brand-700 rounded-2xl">{saving ? "Saving…" : "Save Profile"}</Button></div>
-      <div className="mb-6 mt-14 flex flex-wrap items-center justify-center gap-2 sm:hidden"><Button size="sm" disabled={saving} onClick={cancel} className="rounded-2xl bg-slate-200 text-slate-700 hover:bg-slate-300">Cancel</Button><Button disabled={saving} onClick={save} className="min-w-44 bg-brand-600 hover:bg-brand-700 rounded-2xl">{saving ? "Saving…" : "Save Profile"}</Button></div>
+      <div className="mb-6 mt-14 flex flex-wrap items-center justify-center gap-2 sm:mb-8 sm:mt-0 sm:justify-end"><Button size="sm" disabled={saving} onClick={cancel} className="rounded-2xl bg-slate-200 text-slate-700 hover:bg-slate-300">Cancel</Button><Button disabled={saving} onClick={save} className="min-w-0 rounded-2xl sm:min-w-44 bg-brand-600 hover:bg-brand-700">{saving ? "Saving…" : "Save Profile"}</Button></div>
       <div className="border-l-4 border-slate-100 pl-5 sm:pl-6">
         <div className="grid gap-x-5 gap-y-4 sm:grid-cols-2">
           <Field label="Full name"><Input value={f.fullName} onChange={set("fullName")} className="rounded-2xl py-3"/></Field>
           <Field label="Age"><Input type="number" value={f.age} onChange={set("age")} className="rounded-2xl py-3"/></Field>
-          <Field label="Contact"><Input value={f.contact} onChange={set("contact")} className="rounded-2xl py-3"/></Field>
+          <Field label="Contact"><NumericPhoneInput value={f.contact} onChange={(contact) => setF((current) => ({ ...current, contact }))} className="rounded-2xl py-3"/></Field>
           <Field label="Birthday" hint="Tutors must be between 20 and 60 years old."><Input type="date" value={f.birthday} onChange={set("birthday")} className="rounded-2xl py-3"/></Field>
         </div>
         <div className="mt-5 space-y-5">

@@ -47,7 +47,7 @@ export async function POST(request) {
     }
     const conflicts = state.sessions.some((session) => session.tutorId === tutorId && session.date === date && ["scheduled", "needs_reassignment"].includes(session.status) && (() => {
       const start = Number(String(session.time).slice(0, 2)) * 60 + Number(String(session.time).slice(3, 5));
-      return start < 690 && start + (Number(session.durationMinutes) || 45) > 600;
+      return start < 690 && start + (Number(session.durationMinutes) || 60) > 600;
     })());
     const otherCohortConflict = state.bookings.some((booking) => booking.cohortId !== cohortId && booking.program === "playgroup" && ["pending", "approved", "confirmed", "awaiting_admin"].includes(booking.status) && booking.dates.includes(date) && (booking.tutorAssignments?.[date] || booking.tutorId) === tutorId);
     if (!tutorWorksPlaygroupDate(state, tutorId, date) || onApprovedLeave(state, tutorId, date) || tutorBusy(state, tutorId, date, cohort.time || "10:00") || conflicts || otherCohortConflict) {

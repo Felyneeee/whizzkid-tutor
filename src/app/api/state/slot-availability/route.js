@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { GRADE_LEVELS, HOURS, SUBJECTS } from "@/lib/constants";
-import { slotRequestable } from "@/lib/logic";
-import { addMonths, todayISO } from "@/lib/dates";
+import { slotRequestable, tutorialSlotAllowed } from "@/lib/logic";
+import { addDays, addMonths, todayISO } from "@/lib/dates";
 import { authenticatedUser } from "@/server/auth";
 import { readStateForUser } from "@/server/application-state";
 import { readJson, RequestBodyError } from "@/server/request-guards";
@@ -14,8 +14,7 @@ const validDate = (value) => typeof value === "string"
   && !Number.isNaN(Date.parse(`${value}T00:00:00Z`))
   && new Date(`${value}T00:00:00Z`).toISOString().slice(0, 10) === value;
 const allowedRescheduleSlot = (date, time) => {
-  const day = new Date(`${date}T00:00:00Z`).getUTCDay();
-  return day === 2 || day === 4 || day === 6 || ((day === 1 || day === 3 || day === 5) && !["10:00", "10:45"].includes(time));
+  return tutorialSlotAllowed(date, time);
 };
 
 export async function POST(request) {
@@ -35,7 +34,7 @@ export async function POST(request) {
       || (program === "academic" && !subjects.every((subject) => SUBJECTS.includes(subject)))) {
       return NextResponse.json({ error: "Invalid availability request." }, { status: 400 });
     }
-    if (dates.some((date) => date < todayISO() || date > addMonths(todayISO(), 1))) {
+    if (dates.some((date) => date < todayISO() || date > addDays(addMonths(todayISO(), 1), 28))) {
       return NextResponse.json({ error: "Sessions can only be booked within the next month." }, { status: 400 });
     }
 

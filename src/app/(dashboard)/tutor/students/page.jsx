@@ -6,7 +6,7 @@ import { Alert, Button, Card, Empty, FilterPopover, FilterTrigger, Input, Modal,
 import { firstName, fmtDate, fmtTime } from "@/lib/dates";
 import { useStore } from "@/lib/store";
 
-const SESSION_MINUTES = 45;
+const SESSION_MINUTES = 60;
 const SUBJECT_TONES = {
   English: "bg-[#E5F0FF] text-[#34466B]",
   Mathematics: "bg-[#EEE8FF] text-[#514070]",

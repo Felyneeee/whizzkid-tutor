@@ -87,7 +87,7 @@ export function authorizeBusinessAction(state, user, action, args) {
     if (typeof safeArgs[1] !== "boolean") return deny("Choose whether the student attended the session.");
     const [hour, minute] = String(session.time).split(":").map(Number);
     const end = new Date(`${session.date}T00:00:00`);
-    end.setHours(hour, minute + (Number(session.durationMinutes) || 45), 0, 0);
+    end.setHours(hour, minute + (Number(session.durationMinutes) || 60), 0, 0);
     if (end > new Date()) return deny("You can record attendance after the session ends.");
     safeArgs[0] = session.id;
   }

@@ -2,6 +2,7 @@
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import React, { useState } from "react";
 import { DAY_NAMES, MONTH_NAMES, pad, parseISO, todayISO, toISO } from "@/lib/dates";
+import { PH_HOLIDAYS } from "@/lib/constants";
 import { cn } from "./ui";
 const tone = {
     brand: "bg-brand-100 text-brand-700",
@@ -50,9 +51,15 @@ export function Calendar({ selected = [], onSelect, onMonthChange, isDisabled, m
             const canSelect = !!onSelect && !readOnly;
             const disabled = (!allowPast && date < today) || (isDisabled?.(date) ?? false) || !canSelect;
             const sel = selected.includes(date);
-            const m = mark?.(date);
+            const suppliedMark = mark?.(date);
+            const holidayName = PH_HOLIDAYS[date];
+            const m = holidayName ? (eventDots
+              ? { ...suppliedMark, dots: [...new Set([...(suppliedMark?.dots || []), "coral"])] }
+              : { ...suppliedMark, text: "Holiday", tone: "coral", subtext: holidayName, subtone: "coral" })
+              : suppliedMark;
             return (<button type="button" key={date} disabled={disabled} onClick={() => canSelect && onSelect(date)} className={cn("flex flex-col items-center border text-sm font-bold transition", eventDots ? "min-h-[68px] rounded-2xl p-1.5 sm:min-h-[78px] sm:p-2" : "min-h-[52px] rounded-xl p-1", sel ? "border-brand-600 bg-brand-600 text-white" : "border-transparent", canSelect && !sel && !disabled && "hover:border-brand-300 hover:bg-brand-50", !sel && highlight?.(date) && "bg-brand-50", disabled && !sel && "cursor-not-allowed text-slate-300", readOnly && "cursor-default", date === today && !sel && "ring-2 ring-sunny-300")}>
               <span className={cn(eventDots && "text-base sm:text-lg")}>{Number(date.slice(8))}</span>
+              {eventDots && holidayName && <span className="max-w-full truncate text-[8px] font-bold leading-3 text-coral-600">Holiday</span>}
               {eventDots ? (!sel && Array.isArray(m?.dots) && m.dots.length > 0 && <span className="mt-auto flex h-3 items-center justify-center gap-0.5 pt-1" aria-label={`${m.dots.length} scheduled event types`}>{m.dots.slice(0, 4).map((dot, index) => <span key={`${dot}-${index}`} className={cn("h-2 w-2 rounded-full", dot === "brand" ? "bg-brand-600" : dot === "sunny" ? "bg-sunny-400" : dot === "slate" ? "bg-slate-400" : dot === "mint" ? "bg-mint-600" : dot === "coral" ? "bg-coral-500" : "bg-slate-400")}/>)}</span>) : <>
                 {m?.text && <span className={cn("mt-0.5 rounded px-1 text-[9px] font-bold leading-4", sel ? "bg-white/25 text-white" : tone[m.tone || "brand"])}>{m.text}</span>}
                 {m?.subtext && <span className={cn("max-w-full truncate rounded px-1 text-[8px] font-bold leading-3", sel ? "text-white" : tone[m.subtone || "brand"])}>{m.subtext}</span>}

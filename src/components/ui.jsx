@@ -86,13 +86,18 @@ export const Input = React.forwardRef(function Input({ className, ...p }, ref) {
 });
 export function PhoneInput({ value = "", onChange, required = false }) {
     const digits = String(value).replace(/\D/g, "");
-    const national = value.startsWith("+63") ? digits.slice(2) : digits.replace(/^0+/, "");
+    const national = value.startsWith("+63") ? digits.slice(2) : digits.startsWith("63") && digits.length === 12 ? digits.slice(2) : digits.replace(/^0+/, "");
     return <div className="flex overflow-hidden rounded-xl border border-slate-200 bg-white focus-within:border-brand-400 focus-within:ring-2 focus-within:ring-brand-100">
       <div className="flex shrink-0 items-center gap-2 border-r border-slate-200 px-3">
         <Flag className="h-4 w-4 text-brand-600" aria-hidden="true"/><span className="text-sm text-slate-600">+63</span>
       </div>
-      <input type="tel" inputMode="numeric" autoComplete="tel-national" required={required} value={national} onChange={(event) => onChange(`+63${event.target.value.replace(/\D/g, "")}`)} pattern="[0-9]{10}" title="Philippines phone numbers should have 10 digits after +63" placeholder="000-000-0000" className="min-w-0 flex-1 px-3 py-2 text-sm outline-none"/>
+      <input type="tel" inputMode="numeric" autoComplete="tel-national" required={required} value={national} onChange={(event) => onChange(event.target.value.replace(/\D/g, ""))} pattern="[0-9]{10}" title="Philippines phone numbers should have 10 digits after +63" placeholder="000-000-0000" className="min-w-0 flex-1 px-3 py-2 text-sm outline-none"/>
     </div>;
+}
+export function NumericPhoneInput({ value = "", onChange, className, ...props }) {
+    return <Input {...props} type="tel" inputMode="numeric" autoComplete="tel" value={value}
+      onChange={(event) => onChange(event.target.value.replace(/\D/g, ""))}
+      className={className}/>;
 }
 export function Textarea({ className, ...p }) {
     return <textarea {...p} className={cn(inputCls, "min-h-[80px]", className)}/>;

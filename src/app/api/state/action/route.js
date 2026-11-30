@@ -6,9 +6,9 @@ import { createBusinessActions } from "@/server/business-actions";
 import { mysqlPool } from "@/server/mysql";
 import { persistRelationalState } from "@/server/relational-state";
 import { isValidPdfDataUrl } from "@/lib/resumes";
-import { GRADE_LEVELS, HOURS, SUBJECTS } from "@/lib/constants";
+import { GRADE_LEVELS, HOURS, SUBJECTS, phHoliday } from "@/lib/constants";
 import { ageFromBirthday, ageMonthsFromBirthday, nowISO, todayISO, uid } from "@/lib/dates";
-import { expandBookingDates, matchTutors, slotRequestable } from "@/lib/logic";
+import { expandBookingDates, gradeLevelForProfile, matchTutors, slotRequestable, tutorialSlotAllowed } from "@/lib/logic";
 import { queueCompletedReadingBookings } from "../reading-bookings";
 import { readJson, RequestBodyError } from "@/server/request-guards";
 
@@ -97,6 +97,10 @@ export async function POST(request) {
     }
     if (body.action === "saveTutorProfile") {
       const profile = permission.args[1] || {};
+      if (profile.contact && !/^\d+$/.test(String(profile.contact))) {
+        await connection.rollback();
+        return NextResponse.json({ error: "Contact numbers can contain digits only." }, { status: 400 });
+      }
       const ageMonths = ageMonthsFromBirthday(profile.birthday);
       const age = profile.birthday && ageMonths !== null ? ageFromBirthday(profile.birthday) : null;
       if (age === null || age < 20 || age > 60) {
@@ -112,6 +116,10 @@ export async function POST(request) {
     }
     if (body.action === "saveTuteeProfile") {
       const profile = permission.args[1] || {};
+      if (profile.contact && !/^\d+$/.test(String(profile.contact))) {
+        await connection.rollback();
+        return NextResponse.json({ error: "Contact numbers can contain digits only." }, { status: 400 });
+      }
       const ageMonths = ageMonthsFromBirthday(profile.birthday);
       if (ageMonths === null || ageMonths < 32) {
         await connection.rollback();
@@ -130,6 +138,11 @@ export async function POST(request) {
       }
     }
     if (body.action === "saveAdminProfile") {
+      const contact = permission.args[1]?.contact;
+      if (contact && !/^\d+$/.test(String(contact))) {
+        await connection.rollback();
+        return NextResponse.json({ error: "Contact numbers can contain digits only." }, { status: 400 });
+      }
       const photo = permission.args[1]?.photo;
       if (photo && (typeof photo !== "string" || !photo.startsWith("data:image/") || photo.length > 7 * 1024 * 1024)) {
         await connection.rollback();
@@ -138,21 +151,27 @@ export async function POST(request) {
     }
     if (body.action === "submitTutorialBooking") {
       const [booking] = permission.args;
+      const profileGrade = gradeLevelForProfile(state.tutees.find((tutee) => tutee.userId === user.id)?.gradeLevel);
+      if (!profileGrade || booking?.gradeLevel !== profileGrade) {
+        await connection.rollback();
+        return NextResponse.json({ error: "Booking grade level must match the tutee profile. Update the profile and try again." }, { status: 400 });
+      }
       const validDate = (value) => typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(Date.parse(`${value}T00:00:00Z`)) && new Date(`${value}T00:00:00Z`).toISOString().slice(0, 10) === value;
       const academicLimitValid = () => {
         if (booking.program === "reading") {
           const slots = booking.sessionSlots;
-          return Array.isArray(slots) && slots.length === booking.dates.length && slots.every((slot) => slot && booking.dates.includes(slot.date) && validDate(slot.date) && slot.subject === "Reading" && HOURS.includes(slot.time) && slot.time === booking.sessionTimes?.[slot.date] && slot.day === new Date(`${slot.date}T00:00:00Z`).getUTCDay() && slot.day !== 0 && !([1, 3, 5].includes(slot.day) && ["10:00", "10:45"].includes(slot.time)));
+          return Array.isArray(slots) && slots.length === booking.dates.length && slots.every((slot) => slot && booking.dates.includes(slot.date) && validDate(slot.date) && tutorialSlotAllowed(slot.date, slot.time) && slot.subject === "Reading" && HOURS.includes(slot.time) && slot.time === booking.sessionTimes?.[slot.date] && slot.day === new Date(`${slot.date}T00:00:00Z`).getUTCDay());
         }
         if (booking.program !== "academic") return true;
         const recurrence = booking.recurrence;
         const slots = booking.sessionSlots;
+        const expectedDates = expandBookingDates({ type: "recurring", days: recurrence?.days, start: recurrence?.start, end: recurrence?.end });
         if (!Array.isArray(slots) || !slots.length) return false;
         if (booking.bookingType !== "recurring" || !recurrence || ![2, 3, 4].includes(recurrence.cycleWeeks) || !Array.isArray(recurrence.days) || recurrence.days.length < 1 || recurrence.days.length > 6) return false;
         const templates = new Map();
         const perDate = new Map();
         for (const slot of slots) {
-          if (!slot || typeof slot.seriesKey !== "string" || !booking.dates.includes(slot.date) || !validDate(slot.date) || !HOURS.includes(slot.time) || !booking.subjects.includes(slot.subject) || slot.day !== new Date(`${slot.date}T00:00:00Z`).getUTCDay() || slot.day === 0 || ([1, 3, 5].includes(slot.day) && ["10:00", "10:45"].includes(slot.time))) return false;
+          if (!slot || typeof slot.seriesKey !== "string" || !booking.dates.includes(slot.date) || !validDate(slot.date) || !tutorialSlotAllowed(slot.date, slot.time) || !HOURS.includes(slot.time) || !booking.subjects.includes(slot.subject) || slot.day !== new Date(`${slot.date}T00:00:00Z`).getUTCDay()) return false;
           const current = templates.get(slot.seriesKey);
           if (current && (current.day !== slot.day || current.time !== slot.time || current.subject !== slot.subject)) return false;
           if (!current) templates.set(slot.seriesKey, slot);
@@ -166,7 +185,8 @@ export async function POST(request) {
           perDaySubject.set(key, (perDaySubject.get(key) || 0) + 1);
         }
         const weeks = recurrence.cycleWeeks;
-        return booking.dates.length > 0 && booking.dates.length <= 18 * weeks && templates.size <= 18
+        return booking.dates.length > 0 && booking.dates.length <= 18 * weeks && JSON.stringify([...booking.dates].sort()) === JSON.stringify(expectedDates)
+          && slots.length === [...templates.values()].reduce((total, template) => total + booking.dates.filter((date) => new Date(`${date}T00:00:00Z`).getUTCDay() === template.day).length, 0) && templates.size <= 18
           && [...perDate.values()].every((count) => count <= 3)
           && [...perDay.values()].every((count) => count <= 3)
           && [...perDaySubject.values()].every((count) => count <= 2)
@@ -191,13 +211,7 @@ export async function POST(request) {
         && new Set(booking.dates).size === booking.dates.length
         && (booking.program === "academic" ? booking.dates.every((date) => HOURS.includes(booking.sessionTimes?.[date]) && booking.subjects.includes(booking.sessionSubjects?.[date])) : HOURS.includes(booking.time))
         && academicLimitValid()
-        && booking.dates.every((date) => {
-          const day = new Date(`${date}T00:00:00Z`).getUTCDay();
-          const time = booking.sessionTimes?.[date] ?? booking.time;
-          return day === 1 || day === 3 || day === 5
-            ? !["10:00", "10:45"].includes(time)
-            : day === 2 || day === 4 || day === 6;
-        });
+        && booking.dates.every((date) => tutorialSlotAllowed(date, booking.sessionTimes?.[date] ?? booking.time));
       if (!valid) {
         await connection.rollback();
         return NextResponse.json({ error: "Booking details are invalid. Choose a valid program, grade, modality, future date(s), and time (up to 60 sessions)." }, { status: 400 });
@@ -255,16 +269,23 @@ export async function POST(request) {
       const validDate = typeof date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(date) && !Number.isNaN(Date.parse(`${date}T00:00:00Z`)) && new Date(`${date}T00:00:00Z`).toISOString().slice(0, 10) === date && date >= todayISO();
       const assessment = state.assessments.find((entry) => entry.id === assessmentId && entry.status === "pending_admin_scheduling");
       const slotTaken = state.assessments.some((entry) => entry.id !== assessmentId && entry.status === "booked" && entry.date === date && entry.time === time);
-      if (!assessment || !validDate || !/^09:(00|15|30|45)$/.test(String(time)) || slotTaken) {
+      const firstRequestedSession = state.bookings
+        .filter((booking) => booking.program === "reading" && booking.assessmentId === assessmentId && !["cancelled", "rejected", "expired", "terminated"].includes(booking.status))
+        .flatMap((booking) => booking.sessionSlots || (booking.dates || []).map((sessionDate) => ({ date: sessionDate, time: booking.sessionTimes?.[sessionDate] ?? booking.time })))
+        .sort((a, b) => `${a.date}${a.time}`.localeCompare(`${b.date}${b.time}`))[0];
+      const afterRequestedSession = firstRequestedSession && `${date}${time}` >= `${firstRequestedSession.date}${firstRequestedSession.time}`;
+      if (!assessment || !validDate || phHoliday(date) || !/^09:(00|15|30|45)$/.test(String(time)) || afterRequestedSession || slotTaken) {
         await connection.rollback();
-        return NextResponse.json({ error: "Choose a valid date and a time between 9:00 AM and 10:00 AM." }, { status: 400 });
+        return NextResponse.json({ error: afterRequestedSession ? `Schedule the initial assessment before the first requested session (${firstRequestedSession.date} at ${firstRequestedSession.time}).` : phHoliday(date) ? `${phHoliday(date)} is a Philippine holiday. Choose another assessment date.` : "Choose a valid date and a time between 9:00 AM and 10:00 AM." }, { status: 400 });
       }
     }
     if (body.action === "submitBookingPaymentProof") {
       const [bookingId, receiptData, reference, method] = permission.args;
       const booking = state.bookings.find((entry) => entry.id === bookingId && entry.tuteeId === user.id);
       const assignedSessions = state.sessions.filter((entry) => entry.bookingId === bookingId && entry.status !== "cancelled");
-      const isPayable = booking && (booking.status === "to_pay" || (booking.program === "reading" && booking.paymentStatus === "to_pay" && ["ready_for_matching", "confirmed"].includes(booking.status)) || (["awaiting_admin", "ready_for_matching", "confirmed", "approved"].includes(booking.status) && booking.program !== "playgroup" && booking.paymentStatus !== "paid" && bookingSlotsFullyAssigned(booking, assignedSessions)));
+      const linkedAssessment = booking?.program === "reading" && state.assessments.find((assessment) => assessment.id === booking.assessmentId && assessment.tuteeId === booking.tuteeId);
+      const readingAssessmentScheduled = booking?.program !== "reading" || ["booked", "completed"].includes(linkedAssessment?.status);
+      const isPayable = booking && readingAssessmentScheduled && (booking.status === "to_pay" || (booking.program === "reading" && booking.paymentStatus === "to_pay" && ["ready_for_matching", "confirmed"].includes(booking.status)) || (["awaiting_admin", "ready_for_matching", "confirmed", "approved"].includes(booking.status) && !["playgroup", "reading"].includes(booking.program) && booking.paymentStatus !== "paid" && bookingSlotsFullyAssigned(booking, assignedSessions)));
       const validReceipt = typeof receiptData === "string" && /^data:(image\/(png|jpeg|webp)|application\/pdf);base64,[A-Za-z0-9+/=]+$/.test(receiptData) && Buffer.from(receiptData.split(",")[1] || "", "base64").byteLength <= 5 * 1024 * 1024;
       const paymentSettings = state.paymentSettings || {};
       const methodAvailable = method === "online"
@@ -299,8 +320,7 @@ export async function POST(request) {
       const available = booking && booking.status === "confirmed" && booking.paymentStatus === "paid" && validRequestList && typeof reason === "string" && reason.trim().length > 0 && reason.length <= 1000 && requestedSessions.every((request) => {
         const { sessionId, date, time } = request || {};
         const session = state.sessions.find((entry) => entry.id === sessionId && entry.bookingId === bookingId && entry.tuteeId === user.id);
-        const day = new Date(`${date}T00:00:00Z`).getUTCDay();
-        const allowedDay = day === 2 || day === 4 || day === 6 || ((day === 1 || day === 3 || day === 5) && !["10:00", "10:45"].includes(time));
+        const allowedDay = tutorialSlotAllowed(date, time);
         const subject = booking.sessionSlots?.find((slot) => slot.date === session?.date && slot.time === session?.time)?.subject || booking.sessionSubjects?.[session?.date] || booking.subject;
         const options = { program: booking.program, subject, gradeLevel: booking.gradeLevel, modality: booking.modality, sessionType: booking.sessionType || "one-on-one" };
         // A pending proposal holds its requested slots. Ignore this booking's
@@ -333,7 +353,9 @@ export async function POST(request) {
     const now = Date.now();
     const warningHours = Math.max(1, Number(process.env.BOOKING_EXPIRY_WARNING_HOURS) || 12);
     for (const booking of nextState.bookings) {
-      if (["awaiting_admin", "ready_for_matching", "confirmed", "approved"].includes(booking.status) && booking.paymentStatus !== "paid" && booking.program !== "playgroup") {
+      const readingAssessment = booking.program === "reading" && nextState.assessments.find((assessment) => assessment.id === booking.assessmentId && assessment.tuteeId === booking.tuteeId);
+      const readingAssessmentScheduled = booking.program !== "reading" || ["booked", "completed"].includes(readingAssessment?.status);
+      if (["awaiting_admin", "ready_for_matching", "confirmed", "approved"].includes(booking.status) && booking.paymentStatus !== "paid" && booking.program !== "playgroup" && readingAssessmentScheduled) {
         const assigned = nextState.sessions.filter((entry) => entry.bookingId === booking.id && entry.status !== "cancelled");
         const fullyAssigned = bookingSlotsFullyAssigned(booking, assigned);
         if (fullyAssigned) {
@@ -506,7 +528,9 @@ export async function POST(request) {
         : body.action === "submitBookingPaymentProof"
       ? async (bookingId, receiptData, reference, method) => {
         const booking = nextState.bookings.find((entry) => entry.id === bookingId && entry.tuteeId === user.id);
-        if (!booking || !(booking.status === "to_pay" || (booking.program === "reading" && booking.paymentStatus === "to_pay" && ["ready_for_matching", "confirmed"].includes(booking.status)))) return { ok: false, error: "This booking is no longer awaiting payment." };
+        const assessment = booking?.program === "reading" && nextState.assessments.find((entry) => entry.id === booking.assessmentId && entry.tuteeId === booking.tuteeId);
+        const readingAssessmentScheduled = booking?.program !== "reading" || ["booked", "completed"].includes(assessment?.status);
+        if (!booking || !readingAssessmentScheduled || !(booking.status === "to_pay" || (booking.program === "reading" && booking.paymentStatus === "to_pay" && ["ready_for_matching", "confirmed"].includes(booking.status)))) return { ok: false, error: "Reading bookings can be paid only after the initial assessment is scheduled. This booking is not currently awaiting payment." };
         booking.paymentProof = { receiptData, reference: reference || "", method, submittedAt: nowISO() };
         booking.paymentStatus = "awaiting_approval";
         booking.status = "awaiting_payment_approval";
@@ -523,13 +547,21 @@ export async function POST(request) {
           booking.paymentReviewNote = note || "";
           booking.paymentReviewedAt = nowISO();
           if (approve) {
-            booking.status = "confirmed";
+            const isReadingAssessment = booking.program === "reading" && nextState.assessments.some((entry) => entry.id === booking.assessmentId && entry.tuteeId === booking.tuteeId && entry.status === "booked");
+            // Payment approval unlocks the assessment, but the booking is not
+            // confirmed until results are entered and a tutor is assigned.
+            booking.status = isReadingAssessment ? "assessment_scheduled" : "confirmed";
             booking.paymentStatus = "paid";
             booking.paymentApprovedAt = nowISO();
             logActivity(nextState, user.id, `Approved ${booking.subject} payment receipt from ${personName(nextState, booking.tuteeId)}`);
-            for (const session of nextState.sessions.filter((entry) => entry.bookingId === booking.id && entry.status === "awaiting_payment")) session.status = "scheduled";
-            nextState.notifications.unshift({ id: uid("n"), userId: booking.tuteeId, threadId: `booking:${booking.id}`, text: `Your payment was approved. ${booking.subject} booking is confirmed and now appears on your schedule.`, at: nowISO(), read: false, channels: ["web", "email"] });
-            for (const tutorId of new Set(nextState.sessions.filter((entry) => entry.bookingId === booking.id).map((entry) => entry.tutorId))) nextState.notifications.unshift({ id: uid("n"), userId: tutorId, threadId: `booking:${booking.id}`, text: `Payment for ${booking.subject} booking from ${personName(nextState, booking.tuteeId)} was approved; the sessions are confirmed.`, at: nowISO(), read: false, channels: ["web", "email"] });
+            if (!isReadingAssessment) {
+              for (const session of nextState.sessions.filter((entry) => entry.bookingId === booking.id && entry.status === "awaiting_payment")) session.status = "scheduled";
+            }
+            const confirmationText = isReadingAssessment
+              ? "Your payment was approved. Please attend your scheduled initial assessment; your Reading schedule will be confirmed after assessment results and tutor assignment."
+              : `Your payment was approved. ${booking.subject} booking is confirmed and now appears on your schedule.`;
+            nextState.notifications.unshift({ id: uid("n"), userId: booking.tuteeId, threadId: `booking:${booking.id}`, text: confirmationText, at: nowISO(), read: false, channels: ["web", "email"] });
+            if (!isReadingAssessment) for (const tutorId of new Set(nextState.sessions.filter((entry) => entry.bookingId === booking.id).map((entry) => entry.tutorId))) nextState.notifications.unshift({ id: uid("n"), userId: tutorId, threadId: `booking:${booking.id}`, text: `Payment for ${booking.subject} booking from ${personName(nextState, booking.tuteeId)} was approved; the sessions are confirmed.`, at: nowISO(), read: false, channels: ["web", "email"] });
           } else {
             logActivity(nextState, user.id, `Rejected ${booking.subject} payment receipt from ${personName(nextState, booking.tuteeId)}${note ? `: ${note}` : ""}`);
             booking.status = "to_pay";
