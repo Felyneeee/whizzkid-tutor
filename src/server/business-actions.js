@@ -307,7 +307,7 @@ export function createBusinessActions({ get, mutate, actorId }) {
           return { ok: false, error: "Choose at least one date and time." };
       if (v.dates.some((date) => weekday(date) === 0))
           return { ok: false, error: "Sunday is closed. Please choose another day." };
-      if (v.dates.some((date) => phHoliday(date))) return { ok: false, error: "Sessions cannot be booked on Philippine holidays." };
+      if (v.dates.some((date) => phHoliday(date))) return { ok: false, error: "No sessions can be booked." };
       v.sessionType = v.program === "academic" && v.sessionType === "group" ? "group" : "one-on-one";
       if (v.program === "reading") v.sessionType = "one-on-one";
       if (v.dates.some((date) => date < todayISO()))

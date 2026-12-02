@@ -11,7 +11,7 @@ const tone = {
     sunny: "bg-sunny-100 text-sunny-500",
     slate: "bg-slate-100 text-slate-500",
 };
-export function Calendar({ selected = [], onSelect, onMonthChange, isDisabled, mark, initialMonth, highlight, allowPast = false, readOnly = false, minMonth, eventDots = false }) {
+export function Calendar({ selected = [], onSelect, onHolidaySelect, onMonthChange, isDisabled, mark, initialMonth, highlight, allowPast = false, readOnly = false, minMonth, eventDots = false }) {
     const start = initialMonth ? parseISO(initialMonth) : new Date();
     const [manualCursor, setManualCursor] = useState(null);
     const cursor = manualCursor && manualCursor.initialMonth === initialMonth
@@ -49,18 +49,22 @@ export function Calendar({ selected = [], onSelect, onMonthChange, isDisabled, m
             if (!date)
                 return <div key={i}/>;
             const canSelect = !!onSelect && !readOnly;
-            const disabled = (!allowPast && date < today) || (isDisabled?.(date) ?? false) || !canSelect;
+            const holidayName = PH_HOLIDAYS[date];
+            const canShowHoliday = !!holidayName && !!onHolidaySelect;
+            const dateDisabled = (!allowPast && date < today) || (isDisabled?.(date) ?? false);
+            const disabled = (dateDisabled && !canShowHoliday) || (!canSelect && !canShowHoliday);
             const sel = selected.includes(date);
             const suppliedMark = mark?.(date);
-            const holidayName = PH_HOLIDAYS[date];
             const m = holidayName ? (eventDots
-              ? { ...suppliedMark, dots: [...new Set([...(suppliedMark?.dots || []), "coral"])] }
-              : { ...suppliedMark, text: "Holiday", tone: "coral", subtext: holidayName, subtone: "coral" })
+              ? { dots: ["coral"] }
+              : null)
               : suppliedMark;
-            return (<button type="button" key={date} disabled={disabled} onClick={() => canSelect && onSelect(date)} className={cn("flex flex-col items-center border text-sm font-bold transition", eventDots ? "min-h-[68px] rounded-2xl p-1.5 sm:min-h-[78px] sm:p-2" : "min-h-[52px] rounded-xl p-1", sel ? "border-brand-600 bg-brand-600 text-white" : "border-transparent", canSelect && !sel && !disabled && "hover:border-brand-300 hover:bg-brand-50", !sel && highlight?.(date) && "bg-brand-50", disabled && !sel && "cursor-not-allowed text-slate-300", readOnly && "cursor-default", date === today && !sel && "ring-2 ring-sunny-300")}>
+            return (<button type="button" key={date} disabled={disabled} onClick={() => {
+              if (canShowHoliday) onHolidaySelect(date);
+              else if (canSelect) onSelect(date);
+            }} aria-label={holidayName ? `${date}, ${holidayName}` : date} className={cn("flex flex-col items-center border text-sm font-bold transition", eventDots ? "min-h-[68px] rounded-2xl p-1.5 sm:min-h-[78px] sm:p-2" : "min-h-[52px] rounded-xl p-1", sel ? "border-brand-600 bg-brand-600 text-white" : "border-transparent", (canSelect || canShowHoliday) && !sel && !disabled && "hover:border-brand-300 hover:bg-brand-50", !sel && highlight?.(date) && "bg-brand-50", disabled && !sel && "cursor-not-allowed text-slate-300", readOnly && !canShowHoliday && "cursor-default", date === today && !sel && "ring-2 ring-sunny-300")}>
               <span className={cn(eventDots && "text-base sm:text-lg")}>{Number(date.slice(8))}</span>
-              {eventDots && holidayName && <span className="max-w-full truncate text-[8px] font-bold leading-3 text-coral-600">Holiday</span>}
-              {eventDots ? (!sel && Array.isArray(m?.dots) && m.dots.length > 0 && <span className="mt-auto flex h-3 items-center justify-center gap-0.5 pt-1" aria-label={`${m.dots.length} scheduled event types`}>{m.dots.slice(0, 4).map((dot, index) => <span key={`${dot}-${index}`} className={cn("h-2 w-2 rounded-full", dot === "brand" ? "bg-brand-600" : dot === "sunny" ? "bg-sunny-400" : dot === "slate" ? "bg-slate-400" : dot === "mint" ? "bg-mint-600" : dot === "coral" ? "bg-coral-500" : "bg-slate-400")}/>)}</span>) : <>
+              {eventDots ? ((!sel || holidayName) && Array.isArray(m?.dots) && m.dots.length > 0 && <span className="mt-auto flex h-3 items-center justify-center gap-0.5 pt-1" aria-label={holidayName ? holidayName : `${m.dots.length} scheduled event types`}>{m.dots.slice(0, 4).map((dot, index) => <span key={`${dot}-${index}`} className={cn("h-2 w-2 rounded-full", dot === "brand" ? "bg-brand-600" : dot === "sunny" ? "bg-sunny-400" : dot === "slate" ? "bg-slate-400" : dot === "mint" ? "bg-mint-600" : dot === "coral" ? "bg-coral-500" : "bg-slate-400")}/>)}</span>) : holidayName ? <span className="mt-auto h-2 w-2 rounded-full bg-coral-500" aria-label={holidayName}/> : <>
                 {m?.text && <span className={cn("mt-0.5 rounded px-1 text-[9px] font-bold leading-4", sel ? "bg-white/25 text-white" : tone[m.tone || "brand"])}>{m.text}</span>}
                 {m?.subtext && <span className={cn("max-w-full truncate rounded px-1 text-[8px] font-bold leading-3", sel ? "text-white" : tone[m.subtone || "brand"])}>{m.subtext}</span>}
               </>}

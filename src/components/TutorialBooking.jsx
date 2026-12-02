@@ -5,7 +5,7 @@ import { CheckCircle2 } from "lucide-react";
 import { Calendar } from "@/components/Calendar";
 import { Alert, Badge, Button, Card, Field, Input, cn, peso } from "@/components/ui";
 import { addDays, addMonths, fmtDate, fmtTime, todayISO, weekday } from "@/lib/dates";
-import { HOURS } from "@/lib/constants";
+import { HOURS, phHoliday } from "@/lib/constants";
 import { computeRate, expandBookingDates, slotRequestable, tutorialSlotAllowed } from "@/lib/logic";
 import { useStore } from "@/lib/store";
 
@@ -23,6 +23,7 @@ export function TutorialBooking({ params, tuteeId, onBack }) {
   const [subjects, setSubjects] = useState({});
   const [slotCounts, setSlotCounts] = useState({});
   const [err, setErr] = useState("");
+  const [holidayDate, setHolidayDate] = useState("");
   const [doneId, setDoneId] = useState(null);
   const [doneSummary, setDoneSummary] = useState(null);
   const [submitting, setSubmitting] = useState(false);
@@ -180,6 +181,7 @@ export function TutorialBooking({ params, tuteeId, onBack }) {
   };
   const calMarks = () => true;
   const toggleDay = (date) => {
+    setHolidayDate("");
     const day = weekday(date);
     if (selectedDays.includes(day)) {
       const nextDays = selectedDays.filter((selectedDay) => selectedDay !== day);
@@ -218,12 +220,13 @@ export function TutorialBooking({ params, tuteeId, onBack }) {
     <Card className="space-y-5 p-5 sm:p-6"><h3 className="text-lg font-extrabold">Choose your schedule</h3>
       <Field label="Cycle length"><div className="flex flex-wrap gap-2">{[2,3,4].map((n) => <button key={n} type="button" onClick={() => setWeeks(n)} className={cn("rounded-xl border px-4 py-2 text-sm font-bold", weeks === n ? "border-brand-600 bg-brand-600 text-white" : "border-slate-200")}>{n === 4 ? "Month-long (4 weeks)" : `${n}-week cycle`}</button>)}</div>{weeks === null && <p className="mt-1 text-xs text-red-600">Choose a cycle length before selecting dates.</p>}<p className="mt-2 text-xs text-slate-500">If a selected weekday falls on a Philippine holiday, that session moves to the following week as a make-up.</p></Field>
       <div className="grid gap-5 md:grid-cols-2 md:items-stretch">
-        <Calendar selected={dates} onSelect={toggleDay} isDisabled={(date) => {
+        <Calendar selected={dates} onSelect={toggleDay} onHolidaySelect={setHolidayDate} isDisabled={(date) => {
           const day = weekday(date);
           const selected = selectedDays.includes(day);
           return weeks === null || date <= todayISO() || date > bookingDeadline || phHoliday(date) || day === 0 || (start && (date < start || date > end)) || (!selected && !calendarDateAvailable(date));
         }} mark={(date) => date <= todayISO() ? { text: "closed", tone: "slate" } : weeks !== null && weekday(date) !== 0 && (!start || (date >= start && date <= end)) && calendarDateAvailable(date) ? { text: "open", tone: "mint" } : null}/>
         <div className="space-y-4">
+          {holidayDate && <Alert kind="warn">{phHoliday(holidayDate)} · No sessions can be booked.</Alert>}
           <Field label="First day"><Input type="date" value={firstDate} readOnly/>{weeks !== null && !firstDate && <p className="mt-1 text-xs text-red-600">Select a weekday on the calendar to set the first day.</p>}</Field>
           <Field label="Last day"><Input type="date" value={lastDate} readOnly/>{weeks !== null && !lastDate && <p className="mt-1 text-xs text-red-600">The last day will appear after you select a weekday.</p>}</Field>
           {weeks === null && <p className="text-sm text-slate-500">Choose a cycle length, then select weekdays on the calendar.</p>}

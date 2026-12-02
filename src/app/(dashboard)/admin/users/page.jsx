@@ -41,7 +41,7 @@ export default function TuteeRecords() {
     const bCreated = userOf(b.userId)?.createdAt || "";
     const result = String(aCreated).localeCompare(String(bCreated));
     return sortBy === "created-newest" ? -result : result;
-  }), [s.db.tutees, s.db.bookings, q, filter, sortBy, userOf]);
+  }), [s.db.tutees, s.db.bookings, s.db.sessions, q, filter, sortBy, userOf]);
   const tee = selected ? s.db.tutees.find((tutee) => tutee.userId === selected) : null;
   const assessments = tee ? s.db.assessments.filter((assessment) => assessment.tuteeId === tee.userId).sort((a, b) => String(b.completedAt || b.date || b.createdAt || "").localeCompare(String(a.completedAt || a.date || a.createdAt || ""))) : [];
   const latestAssessment = assessments.find((assessment) => assessment.status === "completed") || assessments[0];

@@ -93,7 +93,7 @@ export default function TuteeSchedule() {
         <section className="space-y-3">
           <div>
             <h2 className="text-xl font-extrabold">{fmtDate(selectedDate)}</h2>
-            {phHoliday(selectedDate) && <Alert kind="warn">{phHoliday(selectedDate)} · No sessions can be booked on Philippine holidays.</Alert>}
+            {phHoliday(selectedDate) && <Alert kind="warn">{phHoliday(selectedDate)} · No sessions can be booked.</Alert>}
             <p className="text-sm text-slate-500">{daySessions.length} session{daySessions.length === 1 ? "" : "s"} · {dayAssessments.length} initial assessment{dayAssessments.length === 1 ? "" : "s"} · {playgroupsByDate[selectedDate]?.length ?? 0} Playgroup class{(playgroupsByDate[selectedDate]?.length ?? 0) === 1 ? "" : "es"}</p>
           </div>
           {daySessions.length === 0 && dayAssessments.length === 0 && !(playgroupsByDate[selectedDate]?.length) && <Empty>No sessions or initial assessments on this day.</Empty>}
