@@ -4,7 +4,7 @@ import { Alert, Button, Card, Empty, Field, FilterPopover, FilterTrigger, Input,
 import { HOURS, PH_HOLIDAYS, READING_SKILLS } from "@/lib/constants";
 import { fmtDate, fmtTime, isAssessmentOutdated, todayISO } from "@/lib/dates";
 import { useStore } from "@/lib/store";
-import { assessmentProgram } from "@/lib/assessment-program";
+import { assessmentProgram, assessmentSubject } from "@/lib/assessment-program";
 
 export default function Assessments({ embedded = false, onAssignTutor, programFilter = null, showCompletedRequests = !embedded, showEmptyState = !embedded } = {}) {
   const s = useStore();
@@ -18,13 +18,13 @@ export default function Assessments({ embedded = false, onAssignTutor, programFi
   const [scheduleBooking, setScheduleBooking] = useState(null);
   const programOf = (assessment) => assessmentProgram(s.db, assessment);
   const activeAssessments = s.db.assessments.filter((a) => ["pending_admin_scheduling", "booked"].includes(a.status) && (!programFilter || programOf(a) === programFilter));
-  const activeProgramsByTutee = new Set(activeAssessments.map((a) => `${programOf(a)}:${a.tuteeId}`));
+  const activeProgramsByTutee = new Set(activeAssessments.map((a) => `${programOf(a)}:${a.tuteeId}:${assessmentSubject(s.db, a)}`));
   const latestCompleted = new Map();
-  if (showCompletedRequests) s.db.assessments.filter((a) => a.status === "completed" && !activeProgramsByTutee.has(`${programOf(a)}:${a.tuteeId}`) && (!programFilter || programOf(a) === programFilter)).forEach((a) => {
-    const booking = s.db.bookings.find((entry) => entry.assessmentId === a.id && entry.program === programOf(a));
+  if (showCompletedRequests) s.db.assessments.filter((a) => a.status === "completed" && !activeProgramsByTutee.has(`${programOf(a)}:${a.tuteeId}:${assessmentSubject(s.db, a)}`) && (!programFilter || programOf(a) === programFilter)).forEach((a) => {
+    const booking = s.db.bookings.find((entry) => (entry.assessmentId === a.id || Object.values(entry.assessmentIdsBySubject || {}).includes(a.id)) && entry.program === programOf(a));
     const activeRequest = booking && ["pending_assessment", "assessment_scheduled", "ready_for_matching", "to_pay", "awaiting_payment_approval", "confirmed", "awaiting_admin"].includes(booking.status);
     const alreadyAssigned = booking && (booking.tutorId || s.db.sessions.some((session) => session.bookingId === booking.id && session.tutorId && session.status !== "cancelled"));
-    if (activeRequest && !alreadyAssigned) latestCompleted.set(`${programOf(a)}:${a.tuteeId}`, a);
+    if (activeRequest && !alreadyAssigned) latestCompleted.set(`${programOf(a)}:${a.tuteeId}:${assessmentSubject(s.db, a)}`, a);
   });
   const nm = (id) => s.db.tutees.find((t) => t.userId === id);
   const list = [...activeAssessments, ...(showCompletedRequests ? latestCompleted.values() : [])].sort((a, b) => {
@@ -54,7 +54,7 @@ export default function Assessments({ embedded = false, onAssignTutor, programFi
     <div className="space-y-3">
       {list.map((a) => {
         const program = programOf(a);
-        const linkedBookings = s.db.bookings.filter((booking) => booking.assessmentId === a.id && booking.program === program && !["cancelled", "rejected", "expired", "terminated"].includes(booking.status));
+        const linkedBookings = s.db.bookings.filter((booking) => (booking.assessmentId === a.id || Object.values(booking.assessmentIdsBySubject || {}).includes(a.id)) && booking.program === program && !["cancelled", "rejected", "expired", "terminated"].includes(booking.status));
         const linkedBooking = linkedBookings[0];
         const linkedBookingsPaid = linkedBookings.length > 0 && linkedBookings.every((booking) => booking.paymentStatus === "paid");
         const tutee = nm(a.tuteeId);
@@ -67,7 +67,7 @@ export default function Assessments({ embedded = false, onAssignTutor, programFi
         const statusText = outdated ? "Outdated" : a.status === "pending_admin_scheduling" ? "Pending" : a.status === "booked" ? "Pending" : "Pending";
         return <Card key={a.id} className="space-y-4 !rounded-3xl !border-0 !p-5 shadow-sm sm:!px-7 sm:!py-6">
           <div className="flex flex-wrap items-start justify-between gap-3">
-          <div><div className="font-extrabold text-slate-800">{tutee?.fullName} · {tutee?.age ?? "?"} y/o</div><div className="text-sm font-bold text-slate-600">{program === "academic" ? `Academic · ${linkedBooking?.subject || ""} · ` : "Reading · "}{slots.length} sessions · {peso(linkedBooking?.totalFee || 0)} · {a.modality === "face-to-face" ? "Face-to-Face" : "Online"}</div></div>
+          <div><div className="font-extrabold text-slate-800">{tutee?.fullName} · {tutee?.age ?? "?"} y/o</div><div className="text-sm font-bold text-slate-600">{program === "academic" ? `Academic · ${assessmentSubject(s.db, a) || linkedBooking?.subject || ""} · ` : "Reading · "}{slots.length} sessions · {peso(linkedBooking?.totalFee || 0)} · {a.modality === "face-to-face" ? "Face-to-Face" : "Online"}</div></div>
             <span className="min-w-36 rounded-xl bg-amber-100 px-4 py-2 text-center text-sm font-extrabold text-amber-700">{statusText}</span>
           </div>
           <div className="font-semibold">Initial Assessment: {outdated ? <span className="text-red-600">Outdated</span> : a.status === "pending_admin_scheduling" ? "N/A" : a.status === "booked" ? fmtDate(a.date) : "Completed"}</div>
@@ -90,7 +90,7 @@ export default function Assessments({ embedded = false, onAssignTutor, programFi
         </Card>;
       })}
     </div>
-    <Modal open={!!rec} onClose={() => setRec(null)} title={`Record ${rec && programOf(rec) === "academic" ? "Academic" : "Reading"} assessment results`}>
+    <Modal open={!!rec} onClose={() => setRec(null)} title={`Record ${rec && programOf(rec) === "academic" ? `Academic · ${assessmentSubject(s.db, rec)}` : "Reading"} assessment results`}>
       {rec && <form className="space-y-4" onSubmit={saveResults}>
         {programOf(rec) === "reading" && <Field label="Reading level" hint={`Skill areas: ${READING_SKILLS.join(", ")}`}><Input required value={f.readingLevel} onChange={(e) => setF({ ...f, readingLevel: e.target.value })} placeholder="e.g. Sight Words – Level 2" /></Field>}
         <Field label="Assessment results"><Textarea required value={f.results} onChange={(e) => setF({ ...f, results: e.target.value })} /></Field>
