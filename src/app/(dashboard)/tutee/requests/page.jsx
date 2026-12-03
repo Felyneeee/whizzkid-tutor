@@ -7,6 +7,7 @@ import { Alert, Badge, Button, Empty, Field, Input, Modal, PageHeader, Select, T
 import { HOURS } from "@/lib/constants";
 import { fmtDate, fmtTime, todayISO, weekday, isAssessmentOutdated } from "@/lib/dates";
 import { useStore } from "@/lib/store";
+import { assessmentProgram, bookingAssessment } from "@/lib/assessment-program";
 import { loadStateWhenRevisionChanges } from "@/lib/state-revision";
 
 const TABS = [
@@ -172,9 +173,9 @@ export default function TuteeRequests() {
   }, [id, s.db, s.db.bookings, s.db.sessions, s.revision]);
 
   const bookings = s.db.bookings.filter((booking) => isMyBooking(booking) && statusOf(booking)).slice().reverse();
-  const readingAssessment = [...s.db.assessments].reverse().find((assessment) => assessment.tuteeId === id);
+  const readingAssessment = [...s.db.assessments].reverse().find((assessment) => assessment.tuteeId === id && assessmentProgram(s.db, assessment) === "reading");
   const linkedAssessmentIds = new Set(bookings.filter((booking) => ["reading", "academic"].includes(booking.program) && !["cancelled", "rejected", "expired", "terminated"].includes(statusOf(booking))).map((booking) => booking.assessmentId));
-  const assessments = s.db.assessments.filter((assessment) => assessment.tuteeId === id && ["pending_admin_scheduling", "booked"].includes(assessment.status) && !linkedAssessmentIds.has(assessment.id));
+  const assessments = s.db.assessments.filter((assessment) => assessment.tuteeId === id && assessmentProgram(s.db, assessment) === "reading" && ["pending_admin_scheduling", "booked"].includes(assessment.status) && !linkedAssessmentIds.has(assessment.id));
   const sessionsFor = (booking) => s.db.sessions.filter((session) => session.bookingId === booking.id && session.status !== "cancelled");
   const fullyAssigned = (booking) => {
     const requested = booking.sessionSlots ?? (booking.dates || []).map((date) => ({ date, time: booking.sessionTimes?.[date] ?? booking.time }));
@@ -354,7 +355,7 @@ export default function TuteeRequests() {
                 ? `${booking.sessionType === "group" ? "Group" : "One-on-One"} · ${booking.modality === "face-to-face" ? "Face-to-Face" : "Online"}`
                 : `${detailSubjects} · ${isPlaygroup(booking) ? "Cohort" : booking.sessionType === "group" ? "Group" : "One-on-One"} · ${booking.modality}`;
             const cycle = booking.cycleType === "1-month" ? "1 month" : booking.cycleType ? `${booking.cycleType} cycle` : "One-time";
-            const assessment = ["reading", "academic"].includes(booking.program) ? s.db.assessments.find((entry) => entry.id === booking.assessmentId) : null;
+            const assessment = ["reading", "academic"].includes(booking.program) ? bookingAssessment(s.db, booking) : null;
             const initialAssessmentText = assessment?.status === "booked" && assessment.date
               ? dateTime(`${assessment.date}T${assessment.time || "00:00"}:00`)
               : assessment?.status === "completed"

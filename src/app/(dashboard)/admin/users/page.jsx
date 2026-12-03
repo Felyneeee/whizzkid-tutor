@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { Empty, FilterPopover, FilterTrigger, Input, PageHeader, ProfileModal, Table, Td } from "@/components/ui";
 import { fmtDate } from "@/lib/dates";
 import { useStore } from "@/lib/store";
+import { assessmentProgram } from "@/lib/assessment-program";
 
 const enrolledStatuses = new Set(["active", "confirmed", "booked", "paid", "released"]);
 const createdLabel = (value) => value ? new Date(value).toLocaleString("en-PH", { dateStyle: "long", timeStyle: "short" }) : "—";
@@ -44,7 +45,8 @@ export default function TuteeRecords() {
   }), [s.db.tutees, s.db.bookings, s.db.sessions, q, filter, sortBy, userOf]);
   const tee = selected ? s.db.tutees.find((tutee) => tutee.userId === selected) : null;
   const assessments = tee ? s.db.assessments.filter((assessment) => assessment.tuteeId === tee.userId).sort((a, b) => String(b.completedAt || b.date || b.createdAt || "").localeCompare(String(a.completedAt || a.date || a.createdAt || ""))) : [];
-  const latestAssessment = assessments.find((assessment) => assessment.status === "completed") || assessments[0];
+  const latestReadingAssessment = assessments.filter((assessment) => assessmentProgram(s.db, assessment) === "reading").find((assessment) => assessment.status === "completed") || assessments.find((assessment) => assessmentProgram(s.db, assessment) === "reading");
+  const latestAcademicAssessment = assessments.filter((assessment) => assessmentProgram(s.db, assessment) === "academic").find((assessment) => assessment.status === "completed") || assessments.find((assessment) => assessmentProgram(s.db, assessment) === "academic");
   const latestCompletedSession = tee ? s.db.sessions
     .filter((session) => session.tuteeId === tee.userId && session.status === "completed")
     .sort((a, b) => `${b.date || ""}${b.time || ""}`.localeCompare(`${a.date || ""}${a.time || ""}`))[0] : null;
@@ -85,9 +87,13 @@ export default function TuteeRecords() {
           <p><b>Grade:</b> <span className="ml-1">{tee.gradeLevel || "—"}</span></p><p><b>Guardian:</b> <span className="ml-1">{tee.guardianName || "—"}</span></p>
           <p><b>Contact:</b> <span className="ml-1">{tee.contact || "—"}</span></p><p><b>Last Enrolled:</b> <span className="ml-1">{latestCompletedSession?.date ? fmtDate(latestCompletedSession.date) : "---"}</span></p>
         </div>
-        <div className="mt-5"><h3 className="mb-2 text-base font-bold text-slate-700">Initial Assessment</h3>{latestAssessment ? <div className="space-y-1"><p><b>Reading Level:</b> <span className="ml-1">{latestAssessment.readingLevel || "—"}</span></p><p><b>Assessment Results:</b> <span className="ml-1">{latestAssessment.results || "—"}</span></p><p><b>Learning Needs:</b> <span className="ml-1">{latestAssessment.learningNeeds || "—"}</span></p></div> : <p className="text-slate-500">No assessment recorded.</p>}</div>
+        <div className="mt-5 grid gap-4 sm:grid-cols-2"><AssessmentSummary title="Reading Initial Assessment" assessment={latestReadingAssessment} showReadingLevel/><AssessmentSummary title="Academic Initial Assessment" assessment={latestAcademicAssessment}/></div>
         <button onClick={() => { const tuteeId = tee.userId; closeProfile(); router.push(`/admin/booking-records?tutee=${encodeURIComponent(tuteeId)}`); }} className="mt-6 w-full rounded-xl bg-brand-600 px-4 py-3 font-bold text-white hover:bg-brand-700">View Booking Records</button>
       </>}
     </ProfileModal>
   </>;
+}
+
+function AssessmentSummary({ title, assessment, showReadingLevel = false }) {
+  return <section><h3 className="mb-2 text-base font-bold text-slate-700">{title}</h3>{assessment ? <div className="space-y-1"><p><b>Status:</b> <span className="ml-1 capitalize">{assessment.status.replaceAll("_", " ")}</span></p>{showReadingLevel && <p><b>Reading Level:</b> <span className="ml-1">{assessment.readingLevel || "—"}</span></p>}<p><b>Assessment Results:</b> <span className="ml-1">{assessment.results || "—"}</span></p><p><b>Learning Needs:</b> <span className="ml-1">{assessment.learningNeeds || "—"}</span></p></div> : <p className="text-slate-500">No assessment recorded.</p>}</section>;
 }

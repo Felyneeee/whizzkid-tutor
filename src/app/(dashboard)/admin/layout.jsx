@@ -2,13 +2,16 @@
 import { CalendarDays, ClipboardList, FileLock2, History, Home, MessageCircle, CreditCard, Users, Baby, BookOpenCheck, UserRound } from "lucide-react";
 import { DashboardShell } from "@/components/Shell";
 import { useStore } from "@/lib/store";
+import { todayISO } from "@/lib/dates";
+import { getPendingReassignmentSummary } from "@/lib/reassignment-queue";
 export default function AdminLayout({ children }) {
     const s = useStore();
     const db = s.db;
     const apps = db.tutors?.filter((t) => ["pending_review", "interview", "pending_verification"].includes(t.status)).length ?? 0;
-    const matching = (db.bookings?.filter((b) => ["awaiting_admin", "ready_for_matching"].includes(b.status)).length ?? 0) + (db.bookings?.filter((b) => b.rescheduleProposal).length ?? 0);
+    const reassignmentSummary = getPendingReassignmentSummary(db, todayISO());
+    const matching = (db.bookings?.filter((b) => ["awaiting_admin", "ready_for_matching"].includes(b.status)).length ?? 0) + reassignmentSummary.count;
     const approvals = db.leaves?.filter((l) => l.status === "pending" && l.tutorId !== s.me?.id).length ?? 0;
-    const conflicts = db.sessions?.filter((x) => x.status === "needs_reassignment").length ?? 0;
+    const conflicts = reassignmentSummary.count;
     const payments = db.bookings?.filter((b) => b.status === "awaiting_payment_approval").length ?? 0;
     const unreadMessages = db.notifications?.filter((n) => n.userId === s.me?.id && !n.read && n.text.startsWith("New message")).length ?? 0;
     const assessments = db.assessments?.filter((a) => ["booked", "pending_admin_scheduling"].includes(a.status)).length ?? 0;

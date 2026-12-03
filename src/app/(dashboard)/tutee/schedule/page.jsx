@@ -7,6 +7,7 @@ import { phHoliday } from "@/lib/constants";
 import { addDays, firstName, fmtDate, fmtDateTime, fmtTime, todayISO, weekday } from "@/lib/dates";
 import { useStore } from "@/lib/store";
 import { loadStateWhenRevisionChanges } from "@/lib/state-revision";
+import { isPendingSessionReassignment } from "@/lib/reassignment-queue";
 export default function TuteeSchedule() {
     const s = useStore();
     const { bookings, sessions: sessionRows } = s.db;
@@ -97,13 +98,13 @@ export default function TuteeSchedule() {
             <p className="text-sm text-slate-500">{daySessions.length} session{daySessions.length === 1 ? "" : "s"} · {dayAssessments.length} initial assessment{dayAssessments.length === 1 ? "" : "s"} · {playgroupsByDate[selectedDate]?.length ?? 0} Playgroup class{(playgroupsByDate[selectedDate]?.length ?? 0) === 1 ? "" : "es"}</p>
           </div>
           {daySessions.length === 0 && dayAssessments.length === 0 && !(playgroupsByDate[selectedDate]?.length) && <Empty>No sessions or initial assessments on this day.</Empty>}
-          {daySessions.map((x) => (<Card key={x.id} className="flex flex-wrap items-center gap-3">
+          {daySessions.map((x) => { const reassignmentPending = isPendingSessionReassignment(s.db, x, today); return <Card key={x.id} className="flex flex-wrap items-center gap-3">
               <div className="min-w-20 rounded-xl bg-brand-50 px-3 py-2 text-center font-extrabold text-brand-700">{fmtTime(x.time)}</div>
               <div className="min-w-[180px] flex-1">
-                <div className="font-bold">{subj(x.bookingId, x.date, x.time)} · {x.status === "needs_reassignment" ? "---" : tutor(x.tutorId)}</div>
+                <div className="font-bold">{subj(x.bookingId, x.date, x.time)} · {reassignmentPending ? "---" : tutor(x.tutorId)}</div>
                 <div className="mt-1 flex flex-wrap items-center gap-2 text-sm text-slate-500">
                   <Badge status={x.modality}/>
-                  <Badge status={x.status}/>
+                  <Badge status={reassignmentPending ? "needs_reassignment" : x.status === "needs_reassignment" ? "scheduled" : x.status}/>
                 </div>
                 {x.tutorCheckedInAt
                     ? <div className="mt-1 text-xs font-semibold text-mint-600">Tutor checked you in {fmtDateTime(x.tutorCheckedInAt)}</div>
@@ -115,7 +116,7 @@ export default function TuteeSchedule() {
                   </Button>)}
                 {canRate(x) && x.hasRating && <span className="text-sm text-slate-500">Rating submitted</span>}
               </div>
-          </Card>))}
+          </Card>; })}
           {dayAssessments.map((assessment) => (<Card key={assessment.id} className="flex flex-wrap items-center gap-3 border-sunny-200 bg-sunny-50/50">
             <div className="min-w-20 rounded-xl bg-sunny-100 px-3 py-2 text-center font-extrabold text-sunny-700">{fmtTime(assessment.time)}</div>
             <div className="min-w-[180px] flex-1">

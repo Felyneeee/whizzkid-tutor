@@ -3,6 +3,7 @@ import { ADMIN_ID } from "@/lib/seed";
 import { ageFromBirthday, firstName, nowISO, todayISO, uid, fmtDate, fmtTime, addDays, addMonths, rangeDates, weekday, isAssessmentOutdated } from "@/lib/dates";
 import { cohortSessionDates, computeRate, expandBookingDates, gradeLevelForProfile, matchTutors, onApprovedLeave, tutorBusy, tutorFreeOn, tutorQualifies, approvedSlot, tutorWorksPlaygroupDate, slotOccupied, slotRequestable } from "@/lib/logic";
 import { HOURS, PLAYGROUP_SESSION_RATE, SUBJECTS, phHoliday } from "@/lib/constants";
+import { assessmentProgram } from "@/lib/assessment-program";
 
 export function createBusinessActions({ get, mutate, actorId }) {
   const nextBookingId = (state, program) => {
@@ -110,7 +111,7 @@ export function createBusinessActions({ get, mutate, actorId }) {
   // ---------- Tutee flows ----------
   requestAssessment(tuteeId, modality, learningNeeds = "") {
       const d = get();
-      const latest = [...d.assessments].reverse().find((a) => a.tuteeId === tuteeId);
+      const latest = [...d.assessments].reverse().find((a) => a.tuteeId === tuteeId && assessmentProgram(d, a) === "reading");
       if (latest && (["pending_admin_scheduling", "booked"].includes(latest.status) || latest.status === "completed" && !isAssessmentOutdated(latest)))
           return { ok: false, error: "An initial reading assessment is already pending or still valid for this month." };
       const id = uid("as");
@@ -126,9 +127,9 @@ export function createBusinessActions({ get, mutate, actorId }) {
       const d = get();
       const booking = d.bookings.find((entry) => entry.id === bookingId && entry.program === "reading");
       const current = booking && d.assessments.find((entry) => entry.id === booking.assessmentId && entry.tuteeId === booking.tuteeId);
-      if (!booking || !current || !isAssessmentOutdated(current)) return { ok: false, error: "This Reading assessment is not outdated." };
+      if (!booking || !current || assessmentProgram(d, current) !== "reading" || !isAssessmentOutdated(current)) return { ok: false, error: "This Reading assessment is not outdated." };
       if (!["pending_assessment", "assessment_scheduled", "ready_for_matching", "to_pay", "awaiting_payment_approval", "confirmed"].includes(booking.status)) return { ok: false, error: "Only an active Reading booking can request a new assessment." };
-      if (d.assessments.some((entry) => entry.tuteeId === booking.tuteeId && ["pending_admin_scheduling", "booked"].includes(entry.status))) return { ok: false, error: "An initial assessment is already waiting or scheduled." };
+      if (d.assessments.some((entry) => entry.tuteeId === booking.tuteeId && assessmentProgram(d, entry) === "reading" && ["pending_admin_scheduling", "booked"].includes(entry.status))) return { ok: false, error: "A Reading initial assessment is already waiting or scheduled." };
       if (d.sessions.some((session) => session.bookingId === booking.id && session.status !== "cancelled" && session.tutorId)) return { ok: false, error: "This booking already has a tutor assignment. Create a new Reading booking for a fresh assessment." };
       const assessmentId = uid("as");
       mutate((n) => {
@@ -143,7 +144,8 @@ export function createBusinessActions({ get, mutate, actorId }) {
   },
   scheduleAssessment(id, date, time) {
       const assessment = get().assessments.find((x) => x.id === id);
-      const program = assessment?.program || get().bookings.find((booking) => booking.assessmentId === id)?.program || "reading";
+      const program = assessmentProgram(get(), assessment);
+      if (!assessment || !program) return { ok: false, error: "This assessment is not linked to a single program." };
       const validDate = typeof date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(date) && !Number.isNaN(Date.parse(`${date}T00:00:00Z`)) && new Date(`${date}T00:00:00Z`).toISOString().slice(0, 10) === date && date >= todayISO();
       if (!validDate)
           return { ok: false, error: "Choose today or a future date for the assessment." };
@@ -172,9 +174,9 @@ export function createBusinessActions({ get, mutate, actorId }) {
               booking.expiresAt = booking.paymentDeadlineAt;
               booking.paymentAmount = booking.totalFee;
           });
-          n.assessments.filter((x) => x.tuteeId === a.tuteeId && x.id !== a.id && x.status === "pending_admin_scheduling").forEach((x) => { x.status = "cancelled"; });
-          logAct(n, actingAdminIdOf(n), "booking", `Scheduled an initial reading assessment for ${nameOf(n, a.tuteeId)}`);
-          pushNotif(n, a.tuteeId, `Your initial assessment is scheduled for ${fmtDate(date)} at ${fmtTime(time)}.`, ["web", "email", "sms"]);
+          n.assessments.filter((x) => x.tuteeId === a.tuteeId && x.id !== a.id && assessmentProgram(n, x) === program && x.status === "pending_admin_scheduling").forEach((x) => { x.status = "cancelled"; });
+          logAct(n, actingAdminIdOf(n), "booking", `Scheduled an initial ${program === "academic" ? "Academic" : "Reading"} assessment for ${nameOf(n, a.tuteeId)}`);
+          pushNotif(n, a.tuteeId, `Your ${program === "academic" ? "Academic" : "Reading"} initial assessment is scheduled for ${fmtDate(date)} at ${fmtTime(time)}.`, ["web", "email", "sms"]);
       });
       return { ok: true };
   },
@@ -183,7 +185,8 @@ export function createBusinessActions({ get, mutate, actorId }) {
       const assessment = d.assessments.find((x) => x.id === id && x.status === "booked");
       if (!assessment)
           return { ok: false, error: "Only a scheduled initial assessment can be completed." };
-      const program = assessment.program || d.bookings.find((booking) => booking.assessmentId === assessment.id)?.program || "reading";
+      const program = assessmentProgram(d, assessment);
+      if (!program) return { ok: false, error: "This assessment is linked to more than one program. Create a separate assessment for each program." };
       const linkedBookings = d.bookings.filter((booking) => booking.assessmentId === assessment.id && booking.program === program && !["cancelled", "rejected", "expired", "terminated"].includes(booking.status));
       if (!linkedBookings.length || linkedBookings.some((booking) => booking.paymentStatus !== "paid"))
           return { ok: false, error: "Payment must be approved before entering initial assessment results." };
@@ -195,6 +198,7 @@ export function createBusinessActions({ get, mutate, actorId }) {
       mutate((n) => {
           const a = n.assessments.find((x) => x.id === id && x.status === "booked");
           if (!a) return;
+          a.program = program;
           a.status = "completed";
           a.completedAt = nowISO();
           a.results = results;
@@ -220,7 +224,7 @@ export function createBusinessActions({ get, mutate, actorId }) {
               const legacyRequests = n.bookings.filter((booking) => {
                   if (booking.program !== "reading" || booking.tuteeId !== a.tuteeId || !["pending_assessment", "assessment_scheduled", "to_pay", "awaiting_payment_approval", "confirmed"].includes(booking.status)) return false;
                   const linkedAssessment = n.assessments.find((entry) => entry.id === booking.assessmentId);
-                  return !linkedAssessment?.bookingId;
+                  return (!linkedAssessment || assessmentProgram(n, linkedAssessment) === "reading") && !linkedAssessment?.bookingId;
               });
               if (legacyRequests.length === 1) {
                   waitingBookings = legacyRequests;
@@ -387,9 +391,9 @@ export function createBusinessActions({ get, mutate, actorId }) {
           let assessmentId = v.assessmentId;
           let assessment;
           if (v.program === "reading") {
-              assessment = [...n.assessments].reverse().find((entry) => entry.tuteeId === v.tuteeId && entry.id === v.assessmentId && ["pending_admin_scheduling", "booked", "completed"].includes(entry.status))
-                  || [...n.assessments].reverse().find((entry) => entry.tuteeId === v.tuteeId && ["pending_admin_scheduling", "booked"].includes(entry.status));
-              if (!assessment && !v.assessmentId) assessment = [...n.assessments].reverse().find((entry) => entry.tuteeId === v.tuteeId && entry.status === "completed" && !isAssessmentOutdated(entry));
+              assessment = [...n.assessments].reverse().find((entry) => entry.tuteeId === v.tuteeId && entry.id === v.assessmentId && assessmentProgram(n, entry) === "reading" && ["pending_admin_scheduling", "booked", "completed"].includes(entry.status));
+              if (!assessment && !v.assessmentId) assessment = [...n.assessments].reverse().find((entry) => entry.tuteeId === v.tuteeId && assessmentProgram(n, entry) === "reading" && ["pending_admin_scheduling", "booked"].includes(entry.status));
+              if (!assessment && !v.assessmentId) assessment = [...n.assessments].reverse().find((entry) => entry.tuteeId === v.tuteeId && assessmentProgram(n, entry) === "reading" && entry.status === "completed" && !isAssessmentOutdated(entry));
               if (assessment?.status === "completed" && isAssessmentOutdated(assessment)) assessment = undefined;
               if (!assessment) {
                   assessmentId = uid("as");

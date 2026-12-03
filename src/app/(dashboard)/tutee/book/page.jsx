@@ -10,6 +10,7 @@ import { PLAYGROUP_SESSION_RATE, PROGRAMS, READING_SKILLS, SUBJECTS } from "@/li
 import { addMonths, ageMonthsFromBirthday, assessmentExpiresAt, fmtDate, fmtTime, isAssessmentOutdated, todayISO } from "@/lib/dates";
 import { cohortSessionDates, gradeLevelForProfile } from "@/lib/logic";
 import { useStore } from "@/lib/store";
+import { assessmentProgram } from "@/lib/assessment-program";
 import { loadStateWhenRevisionChanges } from "@/lib/state-revision";
 function ModalityPicker({ value, onChange }) {
     return (<div className="grid grid-cols-2 gap-2">
@@ -101,7 +102,7 @@ function ReadingFlow() {
     const s = useStore();
     const id = s.me.id;
     const profile = s.db.tutees.find((t) => t.userId === id);
-    const mine = s.db.assessments.filter((a) => a.tuteeId === id);
+    const mine = s.db.assessments.filter((a) => a.tuteeId === id && assessmentProgram(s.db, a) === "reading");
     const latestCompletedAssessment = [...mine].reverse().find((assessment) => assessment.status === "completed");
     const assessmentOutdated = isAssessmentOutdated(latestCompletedAssessment);
     const booking = [...s.db.bookings].reverse().find((b) => b.tuteeId === id && b.program === "reading" && ["pending", "pending_assessment", "assessment_scheduled", "ready_for_matching", "awaiting_admin", "to_pay", "awaiting_payment_approval", "confirmed"].includes(b.status));

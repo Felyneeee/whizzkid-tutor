@@ -4,8 +4,9 @@ import { Alert, Button, Card, Empty, Field, FilterPopover, FilterTrigger, Input,
 import { HOURS, PH_HOLIDAYS, READING_SKILLS } from "@/lib/constants";
 import { fmtDate, fmtTime, isAssessmentOutdated, todayISO } from "@/lib/dates";
 import { useStore } from "@/lib/store";
+import { assessmentProgram } from "@/lib/assessment-program";
 
-export default function Assessments({ embedded = false, onAssignTutor, programFilter = null } = {}) {
+export default function Assessments({ embedded = false, onAssignTutor, programFilter = null, showCompletedRequests = !embedded, showEmptyState = !embedded } = {}) {
   const s = useStore();
   const [rec, setRec] = useState(null);
   const [f, setF] = useState({ readingLevel: "", results: "", learningNeeds: "" });
@@ -15,24 +16,24 @@ export default function Assessments({ embedded = false, onAssignTutor, programFi
   const [sortOrder, setSortOrder] = useState("newest");
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [scheduleBooking, setScheduleBooking] = useState(null);
-  const programOf = (assessment) => assessment.program || s.db.bookings.find((entry) => entry.assessmentId === assessment.id)?.program || "reading";
+  const programOf = (assessment) => assessmentProgram(s.db, assessment);
   const activeAssessments = s.db.assessments.filter((a) => ["pending_admin_scheduling", "booked"].includes(a.status) && (!programFilter || programOf(a) === programFilter));
-  const activeTutees = new Set(activeAssessments.map((a) => a.tuteeId));
+  const activeProgramsByTutee = new Set(activeAssessments.map((a) => `${programOf(a)}:${a.tuteeId}`));
   const latestCompleted = new Map();
-  s.db.assessments.filter((a) => a.status === "completed" && !activeTutees.has(a.tuteeId) && (!programFilter || programOf(a) === programFilter)).forEach((a) => {
-    const booking = s.db.bookings.find((entry) => entry.assessmentId === a.id);
+  if (showCompletedRequests) s.db.assessments.filter((a) => a.status === "completed" && !activeProgramsByTutee.has(`${programOf(a)}:${a.tuteeId}`) && (!programFilter || programOf(a) === programFilter)).forEach((a) => {
+    const booking = s.db.bookings.find((entry) => entry.assessmentId === a.id && entry.program === programOf(a));
     const activeRequest = booking && ["pending_assessment", "assessment_scheduled", "ready_for_matching", "to_pay", "awaiting_payment_approval", "confirmed", "awaiting_admin"].includes(booking.status);
     const alreadyAssigned = booking && (booking.tutorId || s.db.sessions.some((session) => session.bookingId === booking.id && session.tutorId && session.status !== "cancelled"));
-    if (activeRequest && !alreadyAssigned) latestCompleted.set(a.tuteeId, a);
+    if (activeRequest && !alreadyAssigned) latestCompleted.set(`${programOf(a)}:${a.tuteeId}`, a);
   });
   const nm = (id) => s.db.tutees.find((t) => t.userId === id);
-  const list = [...activeAssessments, ...latestCompleted.values()].sort((a, b) => {
+  const list = [...activeAssessments, ...(showCompletedRequests ? latestCompleted.values() : [])].sort((a, b) => {
     const comparison = String(a.createdAt || a.date || "").localeCompare(String(b.createdAt || b.date || ""));
     return sortOrder === "newest" ? -comparison : comparison;
   });
   const scheduleAssessment = async (assessment) => {
     setErrors((v) => ({ ...v, [assessment.id]: "" }));
-    const academic = assessment.program === "academic" || s.db.bookings.some((booking) => booking.assessmentId === assessment.id && booking.program === "academic");
+    const academic = programOf(assessment) === "academic";
     const result = await s.scheduleAssessment(assessment.id, schedule[assessment.id]?.date, schedule[assessment.id]?.time || (academic ? HOURS[0] : "09:00"));
     if (!result?.ok) setErrors((v) => ({ ...v, [assessment.id]: result?.error || "Could not schedule the initial assessment." }));
   };
@@ -49,12 +50,12 @@ export default function Assessments({ embedded = false, onAssignTutor, programFi
   return <>
   {!embedded && <PageHeader title="Initial assessments" subtitle="Schedule Reading and Academic assessments, then record results and learning needs." />}
     {list.length > 0 && <div className="relative mb-3 flex justify-end"><FilterTrigger onClick={() => setFiltersOpen((open) => !open)} ariaLabel="Filter reading requests" expanded={filtersOpen} count={sortOrder !== "newest" ? 1 : 0}/>{filtersOpen && <FilterPopover onClear={() => setSortOrder("newest")} onApply={() => setFiltersOpen(false)}><fieldset><legend className="mb-2 text-xs font-extrabold text-slate-700">Sort by</legend><div className="space-y-1">{[["newest", "Newest first"], ["oldest", "Oldest first"]].map(([value, label]) => <label key={value} className="flex cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs text-slate-700 hover:bg-brand-50"><input type="radio" name="reading-request-sort" checked={sortOrder === value} onChange={() => setSortOrder(value)} className="accent-brand-600"/>{label}</label>)}</div></fieldset></FilterPopover>}</div>}
-    {list.length === 0 && <Empty>No assessment requests yet.</Empty>}
+    {list.length === 0 && showEmptyState && <Empty>No assessment requests yet.</Empty>}
     <div className="space-y-3">
       {list.map((a) => {
-        const linkedBookings = s.db.bookings.filter((booking) => booking.assessmentId === a.id && !["cancelled", "rejected", "expired", "terminated"].includes(booking.status));
-        const linkedBooking = linkedBookings[0];
         const program = programOf(a);
+        const linkedBookings = s.db.bookings.filter((booking) => booking.assessmentId === a.id && booking.program === program && !["cancelled", "rejected", "expired", "terminated"].includes(booking.status));
+        const linkedBooking = linkedBookings[0];
         const linkedBookingsPaid = linkedBookings.length > 0 && linkedBookings.every((booking) => booking.paymentStatus === "paid");
         const tutee = nm(a.tuteeId);
         const outdated = program === "reading" && isAssessmentOutdated(a);
@@ -62,7 +63,7 @@ export default function Assessments({ embedded = false, onAssignTutor, programFi
         const firstRequestedSession = slots.slice().sort((a, b) => `${a.date}${a.time}`.localeCompare(`${b.date}${b.time}`))[0];
         const assessmentDate = schedule[a.id]?.date || "";
         const validAssessmentTimes = (program === "academic" ? HOURS : ["09:00", "09:15", "09:30", "09:45"]).filter((time) => !firstRequestedSession || assessmentDate < firstRequestedSession.date || (assessmentDate === firstRequestedSession.date && time < firstRequestedSession.time));
-        const assigned = linkedBooking && s.db.sessions.some((session) => session.bookingId === linkedBooking.id && session.tutorId && session.status !== "cancelled");
+        const assigned = linkedBookings.some((booking) => booking.tutorId || s.db.sessions.some((session) => session.bookingId === booking.id && session.tutorId && session.status !== "cancelled"));
         const statusText = outdated ? "Outdated" : a.status === "pending_admin_scheduling" ? "Pending" : a.status === "booked" ? "Pending" : "Pending";
         return <Card key={a.id} className="space-y-4 !rounded-3xl !border-0 !p-5 shadow-sm sm:!px-7 sm:!py-6">
           <div className="flex flex-wrap items-start justify-between gap-3">
@@ -89,9 +90,9 @@ export default function Assessments({ embedded = false, onAssignTutor, programFi
         </Card>;
       })}
     </div>
-    <Modal open={!!rec} onClose={() => setRec(null)} title={`Record ${rec?.program === "academic" || s.db.bookings.some((booking) => booking.assessmentId === rec?.id && booking.program === "academic") ? "Academic" : "Reading"} assessment results`}>
+    <Modal open={!!rec} onClose={() => setRec(null)} title={`Record ${rec && programOf(rec) === "academic" ? "Academic" : "Reading"} assessment results`}>
       {rec && <form className="space-y-4" onSubmit={saveResults}>
-        {(rec.program === "reading" || s.db.bookings.some((booking) => booking.assessmentId === rec.id && booking.program === "reading")) && <Field label="Reading level" hint={`Skill areas: ${READING_SKILLS.join(", ")}`}><Input required value={f.readingLevel} onChange={(e) => setF({ ...f, readingLevel: e.target.value })} placeholder="e.g. Sight Words – Level 2" /></Field>}
+        {programOf(rec) === "reading" && <Field label="Reading level" hint={`Skill areas: ${READING_SKILLS.join(", ")}`}><Input required value={f.readingLevel} onChange={(e) => setF({ ...f, readingLevel: e.target.value })} placeholder="e.g. Sight Words – Level 2" /></Field>}
         <Field label="Assessment results"><Textarea required value={f.results} onChange={(e) => setF({ ...f, results: e.target.value })} /></Field>
         <Field label="Learning needs"><Textarea required value={f.learningNeeds} onChange={(e) => setF({ ...f, learningNeeds: e.target.value })} /></Field>
         {errors[rec.id] && <Alert kind="error">{errors[rec.id]}</Alert>}

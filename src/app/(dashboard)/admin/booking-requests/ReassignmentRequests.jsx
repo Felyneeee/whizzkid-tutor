@@ -4,6 +4,7 @@ import { Alert, Badge, Button, Card, Empty, FilterPopover, FilterTrigger } from 
 import { fmtDate, fmtTime, todayISO, weekday } from "@/lib/dates";
 import { matchTutors, onApprovedLeave, tutorBusy, tutorWorksPlaygroupDate } from "@/lib/logic";
 import { useStore } from "@/lib/store";
+import { isPendingSessionReassignment } from "@/lib/reassignment-queue";
 
 function CompatibilityBreakdown({ match }) {
   if (match.subjectScore === undefined) return null;
@@ -26,11 +27,12 @@ export default function ReassignmentRequests() {
     const proposals = [];
     const proposedSessionIds = new Set();
     for (const booking of s.db.bookings) {
-      if (!booking.rescheduleProposal) continue;
+      if (!["approved", "confirmed", "completed", "to_pay", "awaiting_payment_approval", "awaiting_admin", "ready_for_matching"].includes(booking.status) || !booking.rescheduleProposal) continue;
       const proposal = booking.rescheduleProposal;
       for (const item of proposal.sessions || [proposal]) {
+        if (!item?.sessionId || !item.date || !item.time) continue;
         const session = s.db.sessions.find((entry) => entry.id === item.sessionId && entry.bookingId === booking.id);
-        if (!session || session.status === "cancelled") continue;
+        if (!session || session.status === "cancelled" || session.date < todayISO() || item.date < todayISO()) continue;
         proposedSessionIds.add(session.id);
         proposals.push({ key: `proposal:${booking.id}:${session.id}`, kind: "rescheduled", booking, session, item, proposal, sortAt: proposal.requestedAt || booking.createdAt || "" });
       }
@@ -40,7 +42,7 @@ export default function ReassignmentRequests() {
       if (booking.program !== "playgroup" || !playgroupStatuses.has(booking.status)) continue;
       const cohort = s.db.cohorts.find((entry) => entry.id === booking.cohortId);
       for (const date of Object.keys(booking.reassignmentPendingDates || {})) {
-        if (date < todayISO()) continue;
+        if (date < todayISO() || !(booking.dates || []).includes(date)) continue;
         const oldTutorId = booking.tutorAssignments?.[date] || cohort?.weekdayTutorIds?.[weekday(date)] || booking.tutorId;
         proposals.push({
           key: `playgroup:${booking.id}:${date}`,
@@ -52,7 +54,7 @@ export default function ReassignmentRequests() {
         });
       }
     }
-    const reassigned = s.db.sessions.filter((session) => session.status === "needs_reassignment" && session.date >= todayISO() && !proposedSessionIds.has(session.id)).map((session) => ({
+    const reassigned = s.db.sessions.filter((session) => isPendingSessionReassignment(s.db, session, todayISO()) && !proposedSessionIds.has(session.id)).map((session) => ({
       key: `reassignment:${session.id}`,
       kind: "reassigned",
       session,

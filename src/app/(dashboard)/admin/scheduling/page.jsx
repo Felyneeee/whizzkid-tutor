@@ -8,6 +8,7 @@ import { addDays, fmtDate, fmtTime, todayISO } from "@/lib/dates";
 import { HOURS, phHoliday } from "@/lib/constants";
 import { approvedSlot, onApprovedLeave, tutorBusy, tutorialSlotAllowed } from "@/lib/logic";
 import { useStore } from "@/lib/store";
+import { getPendingReassignmentSummary, isPendingSessionReassignment } from "@/lib/reassignment-queue";
 
 const FILTERS = ["program", "subject", "sessionType", "modality"];
 const SUBJECT_FILTERS = ["English", "Science", "Mathematics", "Filipino", "Araling Panlipunan"];
@@ -47,8 +48,9 @@ export default function Scheduling() {
   const activeSessions = useMemo(() => (db.sessions || []).filter((x) => x.status !== "cancelled"), [db.sessions]);
   const activeAssessments = useMemo(() => (db.assessments || []).filter((x) => x.date && ["booked", "completed"].includes(x.status)), [db.assessments]);
   const activePlaygroups = useMemo(() => bookings.filter((b) => b.program === "playgroup" && ["pending", "approved", "confirmed", "awaiting_admin", "to_pay", "awaiting_payment_approval"].includes(b.status)), [bookings]);
-  const flagged = activeSessions.filter((x) => x.status === "needs_reassignment");
-  const flaggedPlaygroups = db.bookings.filter((booking) => booking.program === "playgroup").reduce((total, booking) => total + Object.keys(booking.reassignmentPendingDates || {}).filter((date) => date >= today).length, 0);
+  const reassignmentSummary = getPendingReassignmentSummary(db, today);
+  const flagged = reassignmentSummary.reassignmentSessions;
+  const flaggedPlaygroups = reassignmentSummary.playgroupCount;
 
   const entries = useMemo(() => {
     const result = [];
@@ -58,7 +60,8 @@ export default function Scheduling() {
       const subjects = booking.sessionSlots?.filter((slot) => slot.date === session.date && slot.time === session.time).map((slot) => slot.subject).filter(Boolean) || [];
       const isGroup = booking.sessionType === "group";
       const groupOccupancy = isGroup ? sessions.filter((item) => item.date === session.date && item.time === session.time && item.tutorId === session.tutorId && bookings.find((b) => b.id === item.bookingId)?.sessionType === "group").length : 1;
-      result.push({ key: `session-${session.id}`, date: session.date, time: session.time, tutor: tn(session.tutorId), tutorId: session.tutorId, students: [un(session.tuteeId)], grade: booking.gradeLevel || "—", program: booking.program || "academic", subject: subjects[0] || booking.subject || "—", programType: label(booking.program || "academic"), sessionType: booking.sessionType || "one-on-one", modality: session.modality || booking.modality || "online", state: isGroup && groupOccupancy < 2 ? "Partially booked" : "Booked", capacity: isGroup ? `${groupOccupancy}/2` : "1/1", status: session.status, raw: session });
+      const status = isPendingSessionReassignment(db, session, today) ? "needs_reassignment" : session.status === "needs_reassignment" ? "scheduled" : session.status;
+      result.push({ key: `session-${session.id}`, date: session.date, time: session.time, tutor: tn(session.tutorId), tutorId: session.tutorId, students: [un(session.tuteeId)], grade: booking.gradeLevel || "—", program: booking.program || "academic", subject: subjects[0] || booking.subject || "—", programType: label(booking.program || "academic"), sessionType: booking.sessionType || "one-on-one", modality: session.modality || booking.modality || "online", state: isGroup && groupOccupancy < 2 ? "Partially booked" : "Booked", capacity: isGroup ? `${groupOccupancy}/2` : "1/1", status, raw: session });
     });
     activeAssessments.forEach((assessment) => {
       const booking = bookings.find((entry) => entry.assessmentId === assessment.id);

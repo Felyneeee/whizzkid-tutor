@@ -1,6 +1,7 @@
 import "server-only";
 import { buildSeed } from "@/lib/seed";
 import { isBirthdayToday, nowISO, uid } from "@/lib/dates";
+import { isolateReadingAssessmentLinks } from "@/lib/assessment-program";
 import { mysqlPool } from "@/server/mysql";
 import {
   hasLegacyRelationalData,
@@ -190,6 +191,20 @@ export async function readStateForUser(user) {
     await connection.beginTransaction();
     const result = await readApplicationState(connection);
     await connection.commit();
+
+    const assessmentRepairProbe = structuredClone(result.state);
+    if (result.initialized && isolateReadingAssessmentLinks(assessmentRepairProbe)) {
+      await connection.beginTransaction();
+      const current = await readApplicationState(connection, { lock: true });
+      const previousState = structuredClone(current.state);
+      if (current.initialized && isolateReadingAssessmentLinks(current.state)) {
+        await persistRelationalState(connection, current.state, previousState);
+        await connection.execute("UPDATE application_state SET revision = revision + 1 WHERE id = 1");
+        current.revision += 1;
+      }
+      await connection.commit();
+      return current;
+    }
 
     // Normal dashboard reads should not queue behind the global write lock.
     // Birthday greetings are a rare admin-side write, so acquire the lock only

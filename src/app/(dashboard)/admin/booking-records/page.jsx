@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { Empty, FilterPopover, FilterTrigger, Input, Modal, PageHeader, ProfileModal, Tabs, peso } from "@/components/ui";
 import { fmtDate, fmtTime, isAssessmentOutdated, weekday } from "@/lib/dates";
 import { useStore } from "@/lib/store";
+import { assessmentProgram } from "@/lib/assessment-program";
 
 const CANCELLED_BOOKING_STATUSES = new Set(["cancelled", "rejected", "expired", "terminated", "declined"]);
 const APPROVED_BOOKING_STATUSES = new Set(["to_pay", "awaiting_payment_approval", "confirmed", "approved"]);
@@ -107,7 +108,7 @@ export default function BookingRecords() {
   }), [s.db.bookings, s.db.sessions, query, sortOrder, statusFilter, tuteeName, tuteeFilter, selectedPrograms]);
 
   const assessmentRecords = useMemo(() => s.db.assessments.filter((assessment) => assessment.status === "completed")
-    .map((assessment) => ({ ...assessment, bookedAt: s.db.bookings.find((booking) => booking.assessmentId === assessment.id && booking.program === "reading")?.createdAt || assessment.createdAt || assessment.date, recordStatus: isAssessmentOutdated(assessment) ? "Outdated" : "Completed" }))
+    .map((assessment) => { const program = assessmentProgram(s.db, assessment); return { ...assessment, program, bookedAt: s.db.bookings.find((booking) => booking.assessmentId === assessment.id && booking.program === program)?.createdAt || assessment.createdAt || assessment.date, recordStatus: program === "reading" && isAssessmentOutdated(assessment) ? "Outdated" : "Completed" }; })
     .filter((assessment) => (!tuteeFilter || assessment.tuteeId === tuteeFilter)
       && (statusFilter === "All" || assessment.recordStatus === statusFilter)
       && `${tuteeName(assessment.tuteeId)} ${assessment.id}`.toLowerCase().includes(query.trim().toLowerCase()))
@@ -134,7 +135,8 @@ export default function BookingRecords() {
   const outdatedAssessmentCount = s.db.assessments.filter((assessment) => assessment.status === "completed" && isAssessmentOutdated(assessment)).length;
   const profile = selectedProfile ? s.db.tutees.find((tutee) => tutee.userId === selectedProfile) : null;
   const profileAssessments = profile ? s.db.assessments.filter((assessment) => assessment.tuteeId === profile.userId).sort((a, b) => String(b.completedAt || b.date || b.createdAt || "").localeCompare(String(a.completedAt || a.date || a.createdAt || ""))) : [];
-  const profileAssessment = profileAssessments.find((assessment) => assessment.status === "completed") || profileAssessments[0];
+  const latestReadingAssessment = profileAssessments.filter((assessment) => assessmentProgram(s.db, assessment) === "reading").find((assessment) => assessment.status === "completed") || profileAssessments.find((assessment) => assessmentProgram(s.db, assessment) === "reading");
+  const latestAcademicAssessment = profileAssessments.filter((assessment) => assessmentProgram(s.db, assessment) === "academic").find((assessment) => assessment.status === "completed") || profileAssessments.find((assessment) => assessmentProgram(s.db, assessment) === "academic");
   const latestCompletedSession = profile ? s.db.sessions.filter((session) => session.tuteeId === profile.userId && session.status === "completed").sort((a, b) => `${b.date || ""}${b.time || ""}`.localeCompare(`${a.date || ""}${a.time || ""}`))[0] : null;
   const approvedAt = selectedBooking?.paymentApprovedAt || selectedBooking?.approvedAt || selectedBooking?.confirmedAt;
   const closeProfile = () => setSelectedProfile(null);
@@ -186,7 +188,7 @@ export default function BookingRecords() {
       </div>}
     </Modal>
     <Modal open={!!selectedAssessment} onClose={() => setSelectedAssessment(null)} title="Initial Assessment Details">
-      {selectedAssessment && <div className="space-y-4 text-sm text-slate-700"><div className="flex items-start justify-between gap-4"><div><h3 className="text-lg font-extrabold">Initial Assessment</h3><p className="font-semibold">{s.db.tutees.find((entry) => entry.userId === selectedAssessment.tuteeId)?.age ?? "—"} y/o · {selectedAssessment.modality === "face-to-face" ? "Face-to-Face" : "Online"}</p></div><span className={`rounded-full px-4 py-2 font-bold ${statusTone[selectedAssessment.recordStatus]}`}>{selectedAssessment.recordStatus}</span></div><p><b>Date completed:</b> {dateTime(selectedAssessment.completedAt || selectedAssessment.updatedAt || selectedAssessment.date || selectedAssessment.createdAt)}</p><p><b>Reading Level:</b> {selectedAssessment.readingLevel || "—"}</p><p><b>Assessment Result:</b> {selectedAssessment.results || "—"}</p><p><b>Learning Needs:</b> {selectedAssessment.learningNeeds || "—"}</p></div>}
+      {selectedAssessment && <div className="space-y-4 text-sm text-slate-700"><div className="flex items-start justify-between gap-4"><div><h3 className="text-lg font-extrabold">{selectedAssessment.program === "academic" ? "Academic" : "Reading"} Initial Assessment</h3><p className="font-semibold">{s.db.tutees.find((entry) => entry.userId === selectedAssessment.tuteeId)?.age ?? "—"} y/o · {selectedAssessment.modality === "face-to-face" ? "Face-to-Face" : "Online"}</p></div><span className={`rounded-full px-4 py-2 font-bold ${statusTone[selectedAssessment.recordStatus]}`}>{selectedAssessment.recordStatus}</span></div><p><b>Date completed:</b> {dateTime(selectedAssessment.completedAt || selectedAssessment.updatedAt || selectedAssessment.date || selectedAssessment.createdAt)}</p>{selectedAssessment.program === "reading" && <p><b>Reading Level:</b> {selectedAssessment.readingLevel || "—"}</p>}<p><b>Assessment Result:</b> {selectedAssessment.results || "—"}</p><p><b>Learning Needs:</b> {selectedAssessment.learningNeeds || "—"}</p></div>}
     </Modal>
     <ProfileModal open={!!profile} onClose={closeProfile} title={profile?.fullName || "Tutee"}>
       {profile && <>
@@ -195,7 +197,7 @@ export default function BookingRecords() {
           <p><b>Grade:</b> <span className="ml-1">{profile.gradeLevel || "—"}</span></p><p><b>Guardian:</b> <span className="ml-1">{profile.guardianName || "—"}</span></p>
           <p><b>Contact:</b> <span className="ml-1">{profile.contact || "—"}</span></p><p><b>Last Enrolled:</b> <span className="ml-1">{latestCompletedSession?.date ? fmtDate(latestCompletedSession.date) : "---"}</span></p>
         </div>
-        <div className="mt-5"><h3 className="mb-2 text-base font-bold text-slate-700">Initial Assessment</h3>{profileAssessment ? <div className="space-y-1"><p><b>Reading Level:</b> <span className="ml-1">{profileAssessment.readingLevel || "—"}</span></p><p><b>Assessment Results:</b> <span className="ml-1">{profileAssessment.results || "—"}</span></p><p><b>Learning Needs:</b> <span className="ml-1">{profileAssessment.learningNeeds || "—"}</span></p></div> : <p className="text-slate-500">No assessment recorded.</p>}</div>
+        <div className="mt-5 grid gap-4 sm:grid-cols-2"><AssessmentSummary title="Reading Initial Assessment" assessment={latestReadingAssessment} showReadingLevel/><AssessmentSummary title="Academic Initial Assessment" assessment={latestAcademicAssessment}/></div>
       </>}
     </ProfileModal>
   </>;
@@ -203,4 +205,8 @@ export default function BookingRecords() {
 
 function InfoRow({ label, value }) {
   return <div className="flex justify-between gap-3"><dt>{label}</dt><dd className="text-right font-semibold capitalize">{value || "—"}</dd></div>;
+}
+
+function AssessmentSummary({ title, assessment, showReadingLevel = false }) {
+  return <section><h3 className="mb-2 text-base font-bold text-slate-700">{title}</h3>{assessment ? <div className="space-y-1">{showReadingLevel && <p><b>Reading Level:</b> <span className="ml-1">{assessment.readingLevel || "—"}</span></p>}<p><b>Assessment Results:</b> <span className="ml-1">{assessment.results || "—"}</span></p><p><b>Learning Needs:</b> <span className="ml-1">{assessment.learningNeeds || "—"}</span></p></div> : <p className="text-slate-500">No assessment recorded.</p>}</section>;
 }

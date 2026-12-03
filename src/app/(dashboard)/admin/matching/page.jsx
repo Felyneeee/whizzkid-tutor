@@ -7,6 +7,7 @@ import { matchTutors, tutorialSlotAllowed } from "@/lib/logic";
 import { isAssessmentOutdated } from "@/lib/dates";
 import { useStore } from "@/lib/store";
 import { openPdfDataUrl } from "@/lib/files";
+import { assessmentProgram } from "@/lib/assessment-program";
 
 function sessionEndTime(time) {
   const [hour, minute] = time.split(":").map(Number);
@@ -15,7 +16,7 @@ function sessionEndTime(time) {
 }
 const WEEKDAY_NAMES = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 
-export default function Matching({ embedded = false, programFilter = null, tuteeFilter = null, initialSelectedId = null, cardLayout = false, showReschedules = true } = {}) {
+export default function Matching({ embedded = false, programFilter = null, tuteeFilter = null, initialSelectedId = null, cardLayout = false, showReschedules = true, showEmptyState = true } = {}) {
   const s = useStore();
   const [msg, setMsg] = useState({});
   const [selectedId, setSelectedId] = useState(initialSelectedId);
@@ -40,8 +41,7 @@ export default function Matching({ embedded = false, programFilter = null, tutee
   };
   const allPending = s.db.bookings.filter((b) => (!programFilter || b.program === programFilter) && (!tuteeFilter || b.tuteeId === tuteeFilter) && (["awaiting_admin", "ready_for_matching"].includes(b.status) || (b.program === "reading" && ["to_pay", "awaiting_payment_approval", "confirmed"].includes(b.status) && !(b.sessionSlots ?? b.dates.map((date) => ({ date, time: b.sessionTimes?.[date] ?? b.time }))).every((slot) => s.db.sessions.some((session) => session.bookingId === b.id && session.date === slot.date && session.time === slot.time && session.tutorId && session.status !== "cancelled"))))
     && (b.program !== "reading" || b.paymentStatus === "paid")
-    && (b.program !== "reading" || s.db.assessments.some((a) => a.id === b.assessmentId && a.tuteeId === b.tuteeId && a.status === "completed" && !isAssessmentOutdated(a)))
-    && (b.program !== "academic" || s.db.assessments.some((a) => a.id === b.assessmentId && a.tuteeId === b.tuteeId && a.status === "completed"))).sort(sortByCreatedAt);
+    && (["reading", "academic"].includes(b.program) ? s.db.assessments.some((a) => a.id === b.assessmentId && a.tuteeId === b.tuteeId && assessmentProgram(s.db, a) === b.program && a.status === "completed" && (b.program !== "reading" || !isAssessmentOutdated(a))) : true)).sort(sortByCreatedAt);
   const pending = allPending.filter((booking, index) => booking.program !== "reading" || allPending.findIndex((other) => other.program === "reading" && other.tuteeId === booking.tuteeId && other.assessmentId === booking.assessmentId) === index);
   const booking = pending.find((b) => b.id === selectedId);
   const bookingGroup = booking?.program === "reading" ? allPending.filter((entry) => entry.program === "reading" && entry.tuteeId === booking.tuteeId && entry.assessmentId === booking.assessmentId) : booking ? [booking] : [];
@@ -145,7 +145,7 @@ export default function Matching({ embedded = false, programFilter = null, tutee
       })}{rescheduleErrors[entry.id] && <Alert kind="error">{rescheduleErrors[entry.id]}</Alert>}<div className="mt-3 flex justify-end gap-2"><Button size="sm" variant="danger" disabled={rescheduleBusy[entry.id]} onClick={() => reviewReschedule(entry, false)}>Reject</Button><Button size="sm" variant="success" disabled={rescheduleBusy[entry.id] || !availableForAll} onClick={() => reviewReschedule(entry, true)}>{rescheduleBusy[entry.id] ? "Saving…" : "Approve matches"}</Button></div></div>;
     })}</div></Card>}
     {!booking ? <>
-      {pending.length === 0 ? <Empty>No booking requests waiting for review.</Empty> : <div className="space-y-4">{pending.map((b) => {
+      {pending.length === 0 ? showEmptyState && <Empty>No booking requests waiting for review.</Empty> : <div className="space-y-4">{pending.map((b) => {
         const student = s.db.tutees.find((t) => t.userId === b.tuteeId);
         const grouped = b.program === "reading" ? allPending.filter((entry) => entry.program === "reading" && entry.tuteeId === b.tuteeId && entry.assessmentId === b.assessmentId) : [b];
         const done = s.db.sessions.filter((session) => grouped.some((entry) => entry.id === session.bookingId) && session.status !== "cancelled").length;

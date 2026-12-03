@@ -3,6 +3,7 @@ import Link from "next/link";
 import { Badge, Button, Empty, Alert } from "@/components/ui";
 import { addDays, firstName, fmtTime, isBirthdayToday, todayISO, parseISO, toISO } from "@/lib/dates";
 import { useStore } from "@/lib/store";
+import { assessmentProgram } from "@/lib/assessment-program";
 import { Cake, Check, Clock3, Hourglass, PartyPopper } from "lucide-react";
 
 export default function TuteeHome() {
@@ -23,7 +24,7 @@ export default function TuteeHome() {
   const showingToday = todaySessions.length > 0;
   const pending = s.db.bookings.filter((b) => b.tuteeId === id && (["pending_assessment", "assessment_scheduled", "ready_for_matching", "awaiting_admin", "to_pay", "awaiting_payment_approval"].includes(b.status) || (b.status === "confirmed" && b.paymentStatus !== "paid" && b.program !== "playgroup") || (b.program === "reading" && b.status === "pending") || !!b.scheduleProposal || !!b.rescheduleProposal));
   const linkedAssessmentIds = new Set(s.db.bookings.filter((b) => b.tuteeId === id && b.program === "reading" && ["pending", "pending_assessment", "assessment_scheduled"].includes(b.status)).map((b) => b.assessmentId));
-  const assessments = s.db.assessments.filter((a) => a.tuteeId === id && a.status === "booked" && !linkedAssessmentIds.has(a.id));
+  const assessments = s.db.assessments.filter((a) => a.tuteeId === id && assessmentProgram(s.db, a) === "reading" && a.status === "booked" && !linkedAssessmentIds.has(a.id));
   const completedCount = s.db.sessions.filter((x) => x.tuteeId === id && x.status === "completed").length;
   const completedThisWeek = s.db.sessions.filter((x) => x.tuteeId === id && x.status === "completed" && dateIsThisWeek(x.date)).length;
   const upcomingThisWeek = upcoming.filter((x) => dateIsThisWeek(x.date)).length;
