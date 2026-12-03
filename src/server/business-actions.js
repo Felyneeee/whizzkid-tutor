@@ -1,7 +1,7 @@
 import "server-only";
 import { ADMIN_ID } from "@/lib/seed";
 import { ageFromBirthday, firstName, nowISO, todayISO, uid, fmtDate, fmtTime, addDays, addMonths, rangeDates, weekday, isAssessmentOutdated } from "@/lib/dates";
-import { cohortSessionDates, computeRate, gradeLevelForProfile, matchTutors, onApprovedLeave, tutorBusy, tutorFreeOn, tutorQualifies, approvedSlot, tutorWorksPlaygroupDate, slotOccupied, slotRequestable } from "@/lib/logic";
+import { cohortSessionDates, computeRate, expandBookingDates, gradeLevelForProfile, matchTutors, onApprovedLeave, tutorBusy, tutorFreeOn, tutorQualifies, approvedSlot, tutorWorksPlaygroupDate, slotOccupied, slotRequestable } from "@/lib/logic";
 import { HOURS, PLAYGROUP_SESSION_RATE, SUBJECTS, phHoliday } from "@/lib/constants";
 
 export function createBusinessActions({ get, mutate, actorId }) {
@@ -142,14 +142,17 @@ export function createBusinessActions({ get, mutate, actorId }) {
       return { ok: true, assessmentId };
   },
   scheduleAssessment(id, date, time) {
+      const assessment = get().assessments.find((x) => x.id === id);
+      const program = assessment?.program || get().bookings.find((booking) => booking.assessmentId === id)?.program || "reading";
       const validDate = typeof date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(date) && !Number.isNaN(Date.parse(`${date}T00:00:00Z`)) && new Date(`${date}T00:00:00Z`).toISOString().slice(0, 10) === date && date >= todayISO();
       if (!validDate)
           return { ok: false, error: "Choose today or a future date for the assessment." };
-      if (!/^09:(00|15|30|45)$/.test(String(time)))
-          return { ok: false, error: "Initial assessments must be scheduled between 9:00 AM and 10:00 AM." };
+      const validTime = program === "academic" ? HOURS.includes(time) : /^09:(00|15|30|45)$/.test(String(time));
+      if (!validTime)
+          return { ok: false, error: program === "academic" ? "Choose an Academic assessment time during center hours (10:00 AM–5:00 PM)." : "Initial assessments must be scheduled between 9:00 AM and 10:00 AM." };
       if (phHoliday(date)) return { ok: false, error: `${phHoliday(date)} is a Philippine holiday. Choose another assessment date.` };
       const firstRequestedSession = get().bookings
-          .filter((booking) => booking.program === "reading" && booking.assessmentId === id && !["cancelled", "rejected", "expired", "terminated"].includes(booking.status))
+          .filter((booking) => booking.assessmentId === id && !["cancelled", "rejected", "expired", "terminated"].includes(booking.status))
           .flatMap((booking) => booking.sessionSlots || (booking.dates || []).map((sessionDate) => ({ date: sessionDate, time: booking.sessionTimes?.[sessionDate] ?? booking.time })))
           .sort((a, b) => `${a.date}${a.time}`.localeCompare(`${b.date}${b.time}`))[0];
       if (firstRequestedSession && `${date}${time}` >= `${firstRequestedSession.date}${firstRequestedSession.time}`)
@@ -162,7 +165,7 @@ export function createBusinessActions({ get, mutate, actorId }) {
           const a = n.assessments.find((x) => x.id === id && x.status === "pending_admin_scheduling");
           if (!a) return;
           a.date = date; a.time = time; a.status = "booked";
-          n.bookings.filter((booking) => booking.program === "reading" && booking.assessmentId === a.id && ["pending_assessment", "assessment_scheduled"].includes(booking.status)).forEach((booking) => {
+          n.bookings.filter((booking) => booking.assessmentId === a.id && ["pending_assessment", "assessment_scheduled"].includes(booking.status)).forEach((booking) => {
               booking.status = "to_pay";
               booking.paymentStatus = "to_pay";
               booking.paymentDeadlineAt = new Date(Date.now() + (n.paymentSettings?.paymentDeadlineHours || 48) * 60 * 60 * 1000).toISOString();
@@ -180,14 +183,15 @@ export function createBusinessActions({ get, mutate, actorId }) {
       const assessment = d.assessments.find((x) => x.id === id && x.status === "booked");
       if (!assessment)
           return { ok: false, error: "Only a scheduled initial assessment can be completed." };
-      const linkedBookings = d.bookings.filter((booking) => booking.program === "reading" && booking.assessmentId === assessment.id && !["cancelled", "rejected", "expired", "terminated"].includes(booking.status));
+      const program = assessment.program || d.bookings.find((booking) => booking.assessmentId === assessment.id)?.program || "reading";
+      const linkedBookings = d.bookings.filter((booking) => booking.assessmentId === assessment.id && booking.program === program && !["cancelled", "rejected", "expired", "terminated"].includes(booking.status));
       if (!linkedBookings.length || linkedBookings.some((booking) => booking.paymentStatus !== "paid"))
           return { ok: false, error: "Payment must be approved before entering initial assessment results." };
-      const readingLevel = typeof v?.readingLevel === "string" ? v.readingLevel.trim() : "";
       const results = typeof v?.results === "string" ? v.results.trim() : "";
       const learningNeeds = typeof v?.learningNeeds === "string" ? v.learningNeeds.trim() : "";
-      if (!readingLevel || readingLevel.length > 100 || !results || !learningNeeds)
-          return { ok: false, error: "Enter a reading level (up to 100 characters), assessment results, and learning needs." };
+      const readingLevel = typeof v?.readingLevel === "string" ? v.readingLevel.trim() : "";
+      if (!results || !learningNeeds || (program === "reading" && (!readingLevel || readingLevel.length > 100)))
+          return { ok: false, error: program === "reading" ? "Enter a reading level (up to 100 characters), assessment results, and learning needs." : "Enter assessment results and learning needs." };
       mutate((n) => {
           const a = n.assessments.find((x) => x.id === id && x.status === "booked");
           if (!a) return;
@@ -195,7 +199,22 @@ export function createBusinessActions({ get, mutate, actorId }) {
           a.completedAt = nowISO();
           a.results = results;
           a.learningNeeds = learningNeeds;
-          a.readingLevel = readingLevel;
+          if (program === "reading") a.readingLevel = readingLevel;
+          else delete a.readingLevel;
+          if (program === "academic") {
+              const linkedBookingIds = new Set(linkedBookings.map((entry) => entry.id));
+              const booking = n.bookings.find((entry) => entry.id === a.bookingId && entry.assessmentId === a.id) || n.bookings.find((entry) => linkedBookingIds.has(entry.id));
+              if (booking) {
+                  booking.status = "awaiting_admin";
+                  booking.learningNeeds = learningNeeds;
+                  const matches = matchTutors(n, { program: "academic", subject: booking.subject, gradeLevel: booking.gradeLevel, modality: booking.modality, learningNeeds, dates: booking.dates, times: booking.sessionTimes, time: booking.time, ignoreBookingId: booking.id });
+                  booking.recommendations = matches.slice(0, 3).map((match) => match.tutor.userId);
+              }
+              pushNotif(n, a.tuteeId, "Your Academic initial assessment is complete. The admin will now review tutor matches for your requested schedule.", ["web", "email", "sms"]);
+              pushAdmins(n, `Academic assessment completed for ${nameOf(n, a.tuteeId)}. Review the results and tutor matches.`);
+              logAct(n, actingAdminIdOf(n), "other", `Completed Academic assessment for ${nameOf(n, a.tuteeId)}`);
+              return;
+          }
           let waitingBookings = n.bookings.filter((booking) => booking.program === "reading" && booking.assessmentId === a.id && ["pending_assessment", "assessment_scheduled", "to_pay", "awaiting_payment_approval", "confirmed"].includes(booking.status));
           if (!waitingBookings.length && !a.bookingId) {
               const legacyRequests = n.bookings.filter((booking) => {
@@ -343,20 +362,7 @@ export function createBusinessActions({ get, mutate, actorId }) {
       if (v.program === "reading" && (!Array.isArray(v.sessionSlots) || v.sessionSlots.length !== v.dates.length || v.sessionSlots.some((slot) => !v.dates.includes(slot.date) || slot.subject !== "Reading" || !HOURS.includes(slot.time) || slot.time !== v.sessionTimes?.[slot.date])))
           return { ok: false, error: "Choose an available time for each Reading Program session." };
       const capacityOptions = { program: v.program, subject: v.subject, gradeLevel: v.gradeLevel, modality: v.modality, sessionType: v.sessionType };
-      const groupPairs = v.program === "academic" && v.sessionType === "group" ? requestedSlots.map((slot) => {
-          const subject = slot.subject ?? v.sessionSubjects?.[slot.date] ?? v.subject;
-          const session = d.sessions
-              .filter((entry) => entry.date === slot.date && entry.time === slot.time && entry.tutorId && entry.status === "scheduled")
-              .filter((entry) => {
-                  const existingBooking = d.bookings.find((booking) => booking.id === entry.bookingId);
-                  if (!existingBooking || existingBooking.program !== "academic" || existingBooking.sessionType !== "group" || existingBooking.gradeLevel !== v.gradeLevel || existingBooking.modality !== v.modality || !["to_pay", "awaiting_payment_approval", "confirmed"].includes(existingBooking.status)) return false;
-                  const existingSubject = existingBooking.sessionSlots?.find((item) => item.date === slot.date && item.time === slot.time)?.subject || existingBooking.sessionSubjects?.[slot.date] || existingBooking.subject;
-                  return existingSubject === subject;
-              })
-              .sort((a, b) => String(d.bookings.find((booking) => booking.id === a.bookingId)?.createdAt || "").localeCompare(String(d.bookings.find((booking) => booking.id === b.bookingId)?.createdAt || "")))
-              .find((entry) => d.sessions.filter((other) => other.tutorId === entry.tutorId && other.date === slot.date && other.time === slot.time && ["scheduled", "needs_reassignment"].includes(other.status) && d.bookings.find((booking) => booking.id === other.bookingId)?.sessionType === "group").length < 2);
-          return { slot, subject, session };
-      }) : [];
+      const groupPairs = [];
       const occupied = Array.isArray(v.sessionSlots)
           ? v.sessionSlots.filter((slot) => !slotRequestable(d, slot.date, slot.time, { ...capacityOptions, subject: slot.subject })).map((slot) => slot.date)
           : v.dates.filter((date) => slotOccupied(d, date, v.time, undefined, undefined, capacityOptions));
@@ -374,6 +380,7 @@ export function createBusinessActions({ get, mutate, actorId }) {
       const bookingId = nextBookingId(d, v.program);
       const rate = computeRate(v.program, v.gradeLevel, v.modality);
       let readingAssessmentComplete = false;
+      let academicAssessment;
       let bookingLearningNeeds = v.learningNeeds;
       let bookingRecommendations = matches.slice(0, 3).map((m) => m.tutor.userId);
       mutate((n) => {
@@ -399,6 +406,10 @@ export function createBusinessActions({ get, mutate, actorId }) {
                   bookingRecommendations = matchTutors(n, { program: "reading", subject: "Reading", gradeLevel: v.gradeLevel, modality: v.modality, learningNeeds: bookingLearningNeeds, dates: v.dates, times: v.sessionTimes, time: v.time, ignoreBookingId: bookingId }).filter((match) => match.full).slice(0, 3).map((match) => match.tutor.userId);
                   pushAdmins(n, `Reading Program booking from ${nameOf(n, v.tuteeId)} is ready for tutor confirmation. Suggested tutors are available in matching.`);
               }
+          } else if (v.program === "academic") {
+              assessmentId = uid("as");
+              academicAssessment = { id: assessmentId, tuteeId: v.tuteeId, modality: v.modality, learningNeeds: String(v.learningNeeds || "").slice(0, 2000), status: "pending_admin_scheduling", program: "academic", bookingId, createdAt: nowISO() };
+              n.assessments.push(academicAssessment);
           }
           const assessmentComplete = v.program !== "reading" || readingAssessmentComplete;
           const b = {
@@ -423,7 +434,7 @@ export function createBusinessActions({ get, mutate, actorId }) {
               cycleSessionAllowance: v.cycleSessionAllowance,
               ratePerHour: rate,
               totalFee: rate * (v.sessionSlots?.length ?? v.dates.length),
-              status: v.program === "reading" ? readingAssessmentComplete ? "ready_for_matching" : "pending_assessment" : "awaiting_admin",
+              status: v.program === "reading" ? readingAssessmentComplete ? "ready_for_matching" : "pending_assessment" : v.program === "academic" ? "pending_assessment" : "awaiting_admin",
               recommendations: bookingRecommendations,
               createdAt: nowISO(),
               ...(v.program !== "reading" ? { expiresAt: new Date(Date.now() + Math.max(1, Number(process.env.BOOKING_PENDING_TTL_HOURS) || 72) * 3600000).toISOString() } : {}),
@@ -444,13 +455,15 @@ export function createBusinessActions({ get, mutate, actorId }) {
           }
           if (!groupPairs.length || paired.length < groupPairs.length) pushBookingNotif(n, b.id, v.tuteeId, v.program === "reading" && !assessmentComplete
               ? "Your Reading Program schedule request was received. It will be confirmed after your initial assessment is complete. The admin will schedule the assessment between 9:00 and 10:00 AM and send you the date and time."
+              : v.program === "academic"
+                  ? "Your Academic booking request was received. An initial assessment must be completed before tutor matching. The admin will schedule it during center hours and send you the date and time."
               : v.program === "reading"
                   ? "Your Reading Program booking and schedule were received. Your completed assessment is on file, and the admin will confirm a tutor for your selected schedule."
                   : matches.length
                   ? "Booking request submitted. Your open slot is reserved while our admin reviews the tutor recommendations."
                   : "Booking request submitted. Your open slot is reserved while we wait for a matching tutor to become available.", ["web", "email"]);
           const sessionCount = v.sessionSlots?.length ?? v.dates.length;
-          if ((v.program !== "reading" || !readingAssessmentComplete && assessmentComplete) && (!groupPairs.length || paired.length < groupPairs.length)) pushAdmins(n, `New booking request from ${nameOf(n, v.tuteeId)} — ${b.subject}, ${sessionCount} session(s). ${matches.length ? "Review recommendations." : "No tutor matches yet; review when an eligible tutor's availability is approved."}`);
+          if ((v.program !== "reading" || !readingAssessmentComplete && assessmentComplete) && (!groupPairs.length || paired.length < groupPairs.length)) pushAdmins(n, `New ${v.program === "academic" ? "Academic" : "booking"} request from ${nameOf(n, v.tuteeId)} — ${b.subject}, ${sessionCount} session(s). ${v.program === "academic" ? "Initial assessment needs scheduling." : matches.length ? "Review recommendations." : "No tutor matches yet; review when an eligible tutor's availability is approved."}`);
           const programName = v.program === "reading" ? "Reading Program" : "Academic Tutorial";
           const slotSummary = requestedSlots.slice(0, 4).map((slot) => `${slot.subject ?? b.subject} on ${fmtDate(slot.date)} at ${fmtTime(slot.time)}`).join("; ");
           const remainingSlots = requestedSlots.length > 4 ? `; and ${requestedSlots.length - 4} more session(s)` : "";
@@ -790,6 +803,7 @@ export function createBusinessActions({ get, mutate, actorId }) {
       const d = get();
       const booking = d.bookings.find((entry) => entry.id === bookingId);
       if (!booking || booking.status !== "awaiting_admin") return { ok: false, error: "This booking is no longer awaiting matching." };
+      if (booking.program === "academic" && (booking.paymentStatus !== "paid" || !d.assessments.some((entry) => entry.id === booking.assessmentId && entry.tuteeId === booking.tuteeId && entry.status === "completed"))) return { ok: false, error: "Payment and the initial assessment must be complete before tutor matching." };
       if (booking.scheduleProposal) return { ok: false, error: "Wait for the tutee to respond to the proposed schedule first." };
       const canonicalSlots = booking.sessionSlots ?? booking.dates.map((date) => ({ seriesKey: `day-${new Date(`${date}T00:00:00Z`).getUTCDay()}`, date, time: booking.sessionTimes?.[date] ?? booking.time, subject: booking.sessionSubjects?.[date] ?? booking.subject, day: new Date(`${date}T00:00:00Z`).getUTCDay() }));
       const requests = Array.isArray(requestedSlots) ? requestedSlots : [requestedSlots];
@@ -894,6 +908,7 @@ export function createBusinessActions({ get, mutate, actorId }) {
       if (b.status !== (b.program === "reading" ? "ready_for_matching" : "awaiting_admin"))
           return { ok: false, error: "Only pending requests can be assigned." };
       if (b.program === "reading" && b.paymentStatus !== "paid") return { ok: false, error: "Payment must be approved before assigning a Reading tutor." };
+      if (b.program === "academic" && (b.paymentStatus !== "paid" || !d.assessments.some((entry) => entry.id === b.assessmentId && entry.tuteeId === b.tuteeId && entry.status === "completed"))) return { ok: false, error: "Payment and the initial assessment must be complete before tutor matching." };
       if (b.scheduleProposal)
           return { ok: false, error: "Wait for the tutee to approve or decline the proposed schedule first." };
       const t = d.tutors.find((x) => x.userId === tutorId);
@@ -963,6 +978,9 @@ export function createBusinessActions({ get, mutate, actorId }) {
           target.status = "cancelled";
           target.cancelledAt = nowISO();
           target.scheduleProposal = undefined;
+          const assessment = n.assessments.find((entry) => entry.id === target.assessmentId && entry.tuteeId === target.tuteeId);
+          const otherActiveLinked = n.bookings.some((entry) => entry.id !== target.id && entry.assessmentId === target.assessmentId && !["cancelled", "rejected", "expired", "terminated"].includes(entry.status));
+          if (assessment && assessment.status !== "completed" && !otherActiveLinked) assessment.status = "cancelled";
           n.sessions.filter((session) => session.bookingId === bookingId && session.status !== "completed").forEach((session) => { session.status = "cancelled"; });
           pushBookingNotif(n, target.id, target.tuteeId, `Your ${target.subject} request was cancelled and its reserved capacity released.`, ["web"]);
           pushAdmins(n, `${nameOf(n, target.tuteeId)} cancelled a pending ${target.subject} request.`);

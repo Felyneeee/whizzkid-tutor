@@ -173,7 +173,7 @@ export default function TuteeRequests() {
 
   const bookings = s.db.bookings.filter((booking) => isMyBooking(booking) && statusOf(booking)).slice().reverse();
   const readingAssessment = [...s.db.assessments].reverse().find((assessment) => assessment.tuteeId === id);
-  const linkedAssessmentIds = new Set(bookings.filter((booking) => booking.program === "reading" && !["cancelled", "rejected", "expired", "terminated"].includes(statusOf(booking))).map((booking) => booking.assessmentId));
+  const linkedAssessmentIds = new Set(bookings.filter((booking) => ["reading", "academic"].includes(booking.program) && !["cancelled", "rejected", "expired", "terminated"].includes(statusOf(booking))).map((booking) => booking.assessmentId));
   const assessments = s.db.assessments.filter((assessment) => assessment.tuteeId === id && ["pending_admin_scheduling", "booked"].includes(assessment.status) && !linkedAssessmentIds.has(assessment.id));
   const sessionsFor = (booking) => s.db.sessions.filter((session) => session.bookingId === booking.id && session.status !== "cancelled");
   const fullyAssigned = (booking) => {
@@ -199,6 +199,10 @@ export default function TuteeRequests() {
     if (booking.program === "reading") {
       if (booking.paymentStatus === "paid" && fullyAssigned(booking)) return "approved";
       return "pending";
+    }
+    if (booking.program === "academic" && booking.assessmentId) {
+      const assessment = s.db.assessments.find((entry) => entry.id === booking.assessmentId && entry.tuteeId === booking.tuteeId);
+      if (assessment?.status !== "completed" || !fullyAssigned(booking)) return "pending";
     }
     if (booking.paymentStatus === "paid" && !["cancelled", "rejected", "expired", "declined", "terminated"].includes(status)) return "approved";
     if (status === "approved" && isPlaygroup(booking)) return "approved";
@@ -247,6 +251,11 @@ export default function TuteeRequests() {
     if (paymentDueFor(booking)) return "To Pay";
     if (["awaiting_payment_approval", "awaiting_approval"].includes(status)) return "Awaiting Approval";
     if (booking.program === "reading" && booking.paymentStatus === "paid" && !fullyAssigned(booking)) return "Assessment Scheduled";
+    if (booking.program === "academic" && booking.assessmentId) {
+      const assessment = s.db.assessments.find((entry) => entry.id === booking.assessmentId && entry.tuteeId === booking.tuteeId);
+      if (assessment?.status === "booked") return "Assessment Scheduled";
+      if (assessment?.status === "completed" && !fullyAssigned(booking)) return "Awaiting Tutor Matching";
+    }
     if (categoryOf(booking) === "approved") return "Approved";
     if (categoryOf(booking) === "completed") return "Completed";
     if (categoryOf(booking) === "cancelled") return status === "expired" ? "Expired" : "Cancelled";
@@ -345,11 +354,11 @@ export default function TuteeRequests() {
                 ? `${booking.sessionType === "group" ? "Group" : "One-on-One"} · ${booking.modality === "face-to-face" ? "Face-to-Face" : "Online"}`
                 : `${detailSubjects} · ${isPlaygroup(booking) ? "Cohort" : booking.sessionType === "group" ? "Group" : "One-on-One"} · ${booking.modality}`;
             const cycle = booking.cycleType === "1-month" ? "1 month" : booking.cycleType ? `${booking.cycleType} cycle` : "One-time";
-            const assessment = booking.program === "reading" ? s.db.assessments.find((entry) => entry.id === booking.assessmentId) : null;
+            const assessment = ["reading", "academic"].includes(booking.program) ? s.db.assessments.find((entry) => entry.id === booking.assessmentId) : null;
             const initialAssessmentText = assessment?.status === "booked" && assessment.date
               ? dateTime(`${assessment.date}T${assessment.time || "00:00"}:00`)
               : assessment?.status === "completed"
-                ? isAssessmentOutdated(assessment) ? "Outdated · retake required" : "Completed"
+                ? booking.program === "reading" && isAssessmentOutdated(assessment) ? "Outdated · retake required" : "Completed"
                 : "No schedule yet";
             const bookedAt = booking.createdAt || booking.at;
             const hasUnreadUpdate = unreadBookingIds.has(booking.id);
@@ -381,7 +390,7 @@ export default function TuteeRequests() {
 
               {reassignedSessions.length > 0 && <section className="mt-4 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm"><h3 className="font-extrabold text-amber-900">Reassigned Sessions</h3><div className="mt-2 space-y-1">{reassignedSessions.map((session) => <div key={session.id} className="flex flex-wrap justify-between gap-x-3 gap-y-1 text-amber-900"><span>{fmtDate(session.date)} · {fmtTime(session.time)}</span><span className="font-semibold">{session.pending ? "Pending" : "Reassigned"} · New tutor: {session.tutorId ? s.db.tutors.find((tutor) => tutor.userId === session.tutorId)?.fullName || "---" : "---"}</span></div>)}</div></section>}
 
-              {booking.program === "reading" && <p className="mt-3 text-sm font-semibold text-slate-700"><b>Initial Assessment:</b> <span className="text-slate-500">{initialAssessmentText}</span></p>}
+              {["reading", "academic"].includes(booking.program) && <div className="mt-3 space-y-1 text-sm font-semibold text-slate-700"><p><b>Initial Assessment:</b> <span className="text-slate-500">{initialAssessmentText}</span></p>{assessment?.status === "completed" && <><p><b>Results:</b> <span className="text-slate-500">{assessment.results || "—"}</span></p><p><b>Learning needs:</b> <span className="text-slate-500">{assessment.learningNeeds || "—"}</span></p></>}</div>}
               {paymentReviewPending && <p className="mt-3 flex items-start gap-2 text-xs font-semibold text-slate-500"><Info className="h-4 w-4 shrink-0 text-brand-600"/>Your confirmed schedule will appear in My Schedule once your payment is approved.</p>}
 
               {detailsExpanded ? <div className="mt-5 space-y-4"><div className="grid gap-4 md:grid-cols-2">

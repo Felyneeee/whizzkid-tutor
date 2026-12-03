@@ -119,7 +119,7 @@ export default function TuteeSchedule() {
           {dayAssessments.map((assessment) => (<Card key={assessment.id} className="flex flex-wrap items-center gap-3 border-sunny-200 bg-sunny-50/50">
             <div className="min-w-20 rounded-xl bg-sunny-100 px-3 py-2 text-center font-extrabold text-sunny-700">{fmtTime(assessment.time)}</div>
             <div className="min-w-[180px] flex-1">
-              <div className="font-bold">Reading · Initial assessment</div>
+              <div className="font-bold">{(() => { const booking = s.db.bookings.find((entry) => entry.assessmentId === assessment.id); return `${booking?.program === "academic" ? `Academic · ${booking.subject || ""}` : "Reading"} · Initial assessment`; })()}</div>
               <div className="mt-1 text-sm text-slate-500"><Badge status={assessment.modality}/></div>
             </div>
             <Badge status={assessment.status}/>

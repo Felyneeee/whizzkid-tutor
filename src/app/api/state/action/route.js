@@ -269,23 +269,26 @@ export async function POST(request) {
       const validDate = typeof date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(date) && !Number.isNaN(Date.parse(`${date}T00:00:00Z`)) && new Date(`${date}T00:00:00Z`).toISOString().slice(0, 10) === date && date >= todayISO();
       const assessment = state.assessments.find((entry) => entry.id === assessmentId && entry.status === "pending_admin_scheduling");
       const slotTaken = state.assessments.some((entry) => entry.id !== assessmentId && entry.status === "booked" && entry.date === date && entry.time === time);
+      const assessmentProgram = assessment?.program || state.bookings.find((booking) => booking.assessmentId === assessmentId)?.program || "reading";
       const firstRequestedSession = state.bookings
-        .filter((booking) => booking.program === "reading" && booking.assessmentId === assessmentId && !["cancelled", "rejected", "expired", "terminated"].includes(booking.status))
+        .filter((booking) => booking.assessmentId === assessmentId && !["cancelled", "rejected", "expired", "terminated"].includes(booking.status))
         .flatMap((booking) => booking.sessionSlots || (booking.dates || []).map((sessionDate) => ({ date: sessionDate, time: booking.sessionTimes?.[sessionDate] ?? booking.time })))
         .sort((a, b) => `${a.date}${a.time}`.localeCompare(`${b.date}${b.time}`))[0];
       const afterRequestedSession = firstRequestedSession && `${date}${time}` >= `${firstRequestedSession.date}${firstRequestedSession.time}`;
-      if (!assessment || !validDate || phHoliday(date) || !/^09:(00|15|30|45)$/.test(String(time)) || afterRequestedSession || slotTaken) {
+      const assessmentTimeValid = assessmentProgram === "academic" ? HOURS.includes(time) : /^09:(00|15|30|45)$/.test(String(time));
+      if (!assessment || !validDate || phHoliday(date) || !assessmentTimeValid || afterRequestedSession || slotTaken) {
         await connection.rollback();
-        return NextResponse.json({ error: afterRequestedSession ? `Schedule the initial assessment before the first requested session (${firstRequestedSession.date} at ${firstRequestedSession.time}).` : phHoliday(date) ? `${phHoliday(date)} is a Philippine holiday. Choose another assessment date.` : "Choose a valid date and a time between 9:00 AM and 10:00 AM." }, { status: 400 });
+        return NextResponse.json({ error: afterRequestedSession ? `Schedule the initial assessment before the first requested session (${firstRequestedSession.date} at ${firstRequestedSession.time}).` : phHoliday(date) ? `${phHoliday(date)} is a Philippine holiday. Choose another assessment date.` : assessmentProgram === "academic" ? "Choose an Academic assessment time during center hours (10:00 AM–5:00 PM)." : "Choose a valid date and a time between 9:00 AM and 10:00 AM." }, { status: 400 });
       }
     }
     if (body.action === "submitBookingPaymentProof") {
       const [bookingId, receiptData, reference, method] = permission.args;
       const booking = state.bookings.find((entry) => entry.id === bookingId && entry.tuteeId === user.id);
       const assignedSessions = state.sessions.filter((entry) => entry.bookingId === bookingId && entry.status !== "cancelled");
-      const linkedAssessment = booking?.program === "reading" && state.assessments.find((assessment) => assessment.id === booking.assessmentId && assessment.tuteeId === booking.tuteeId);
-      const readingAssessmentScheduled = booking?.program !== "reading" || ["booked", "completed"].includes(linkedAssessment?.status);
-      const isPayable = booking && readingAssessmentScheduled && (booking.status === "to_pay" || (booking.program === "reading" && booking.paymentStatus === "to_pay" && ["ready_for_matching", "confirmed"].includes(booking.status)) || (["awaiting_admin", "ready_for_matching", "confirmed", "approved"].includes(booking.status) && !["playgroup", "reading"].includes(booking.program) && booking.paymentStatus !== "paid" && bookingSlotsFullyAssigned(booking, assignedSessions)));
+      const assessmentBooking = booking && ["reading", "academic"].includes(booking.program);
+      const linkedAssessment = assessmentBooking && state.assessments.find((assessment) => assessment.id === booking.assessmentId && assessment.tuteeId === booking.tuteeId);
+      const initialAssessmentScheduled = !assessmentBooking || ["booked", "completed"].includes(linkedAssessment?.status);
+      const isPayable = booking && initialAssessmentScheduled && (booking.status === "to_pay" || (booking.program === "reading" && booking.paymentStatus === "to_pay" && ["ready_for_matching", "confirmed"].includes(booking.status)) || (["awaiting_admin", "ready_for_matching", "confirmed", "approved"].includes(booking.status) && !["playgroup", "reading", "academic"].includes(booking.program) && booking.paymentStatus !== "paid" && bookingSlotsFullyAssigned(booking, assignedSessions)));
       const validReceipt = typeof receiptData === "string" && /^data:(image\/(png|jpeg|webp)|application\/pdf);base64,[A-Za-z0-9+/=]+$/.test(receiptData) && Buffer.from(receiptData.split(",")[1] || "", "base64").byteLength <= 5 * 1024 * 1024;
       const paymentSettings = state.paymentSettings || {};
       const methodAvailable = method === "online"
@@ -353,9 +356,10 @@ export async function POST(request) {
     const now = Date.now();
     const warningHours = Math.max(1, Number(process.env.BOOKING_EXPIRY_WARNING_HOURS) || 12);
     for (const booking of nextState.bookings) {
-      const readingAssessment = booking.program === "reading" && nextState.assessments.find((assessment) => assessment.id === booking.assessmentId && assessment.tuteeId === booking.tuteeId);
-      const readingAssessmentScheduled = booking.program !== "reading" || ["booked", "completed"].includes(readingAssessment?.status);
-      if (["awaiting_admin", "ready_for_matching", "confirmed", "approved"].includes(booking.status) && booking.paymentStatus !== "paid" && booking.program !== "playgroup" && readingAssessmentScheduled) {
+      const needsInitialAssessment = ["reading", "academic"].includes(booking.program);
+      const initialAssessment = needsInitialAssessment && nextState.assessments.find((assessment) => assessment.id === booking.assessmentId && assessment.tuteeId === booking.tuteeId);
+      const initialAssessmentScheduled = !needsInitialAssessment || ["booked", "completed"].includes(initialAssessment?.status);
+      if (["awaiting_admin", "ready_for_matching", "confirmed", "approved"].includes(booking.status) && booking.paymentStatus !== "paid" && booking.program !== "playgroup" && initialAssessmentScheduled) {
         const assigned = nextState.sessions.filter((entry) => entry.bookingId === booking.id && entry.status !== "cancelled");
         const fullyAssigned = bookingSlotsFullyAssigned(booking, assigned);
         if (fullyAssigned) {
@@ -374,6 +378,9 @@ export async function POST(request) {
         booking.status = "expired";
         booking.bookingStatus = "expired";
         booking.paymentStatus = "expired";
+        const assessment = nextState.assessments.find((entry) => entry.id === booking.assessmentId && entry.tuteeId === booking.tuteeId);
+        const otherActiveLinked = nextState.bookings.some((entry) => entry.id !== booking.id && entry.assessmentId === booking.assessmentId && !["cancelled", "rejected", "expired", "terminated"].includes(entry.status));
+        if (assessment && assessment.status !== "completed" && !otherActiveLinked) assessment.status = "cancelled";
         if (booking.program === "playgroup" && booking.cohortId) {
           const cohort = nextState.cohorts.find((entry) => entry.id === booking.cohortId);
           if (cohort) cohort.enrolled = (cohort.enrolled || []).filter((tuteeId) => tuteeId !== booking.tuteeId);
@@ -528,9 +535,10 @@ export async function POST(request) {
         : body.action === "submitBookingPaymentProof"
       ? async (bookingId, receiptData, reference, method) => {
         const booking = nextState.bookings.find((entry) => entry.id === bookingId && entry.tuteeId === user.id);
-        const assessment = booking?.program === "reading" && nextState.assessments.find((entry) => entry.id === booking.assessmentId && entry.tuteeId === booking.tuteeId);
-        const readingAssessmentScheduled = booking?.program !== "reading" || ["booked", "completed"].includes(assessment?.status);
-        if (!booking || !readingAssessmentScheduled || !(booking.status === "to_pay" || (booking.program === "reading" && booking.paymentStatus === "to_pay" && ["ready_for_matching", "confirmed"].includes(booking.status)))) return { ok: false, error: "Reading bookings can be paid only after the initial assessment is scheduled. This booking is not currently awaiting payment." };
+        const assessmentBooking = ["reading", "academic"].includes(booking?.program);
+        const assessment = assessmentBooking && nextState.assessments.find((entry) => entry.id === booking.assessmentId && entry.tuteeId === booking.tuteeId);
+        const initialAssessmentScheduled = !assessmentBooking || ["booked", "completed"].includes(assessment?.status);
+        if (!booking || !initialAssessmentScheduled || !(booking.status === "to_pay" || (booking.program === "reading" && booking.paymentStatus === "to_pay" && ["ready_for_matching", "confirmed"].includes(booking.status)))) return { ok: false, error: "Bookings with an initial assessment can be paid only after the assessment is scheduled. This booking is not currently awaiting payment." };
         booking.paymentProof = { receiptData, reference: reference || "", method, submittedAt: nowISO() };
         booking.paymentStatus = "awaiting_approval";
         booking.status = "awaiting_payment_approval";
@@ -547,21 +555,21 @@ export async function POST(request) {
           booking.paymentReviewNote = note || "";
           booking.paymentReviewedAt = nowISO();
           if (approve) {
-            const isReadingAssessment = booking.program === "reading" && nextState.assessments.some((entry) => entry.id === booking.assessmentId && entry.tuteeId === booking.tuteeId && entry.status === "booked");
+            const hasScheduledAssessment = ["reading", "academic"].includes(booking.program) && nextState.assessments.some((entry) => entry.id === booking.assessmentId && entry.tuteeId === booking.tuteeId && entry.status === "booked");
             // Payment approval unlocks the assessment, but the booking is not
             // confirmed until results are entered and a tutor is assigned.
-            booking.status = isReadingAssessment ? "assessment_scheduled" : "confirmed";
+            booking.status = hasScheduledAssessment ? "assessment_scheduled" : "confirmed";
             booking.paymentStatus = "paid";
             booking.paymentApprovedAt = nowISO();
             logActivity(nextState, user.id, `Approved ${booking.subject} payment receipt from ${personName(nextState, booking.tuteeId)}`);
-            if (!isReadingAssessment) {
+            if (!hasScheduledAssessment) {
               for (const session of nextState.sessions.filter((entry) => entry.bookingId === booking.id && entry.status === "awaiting_payment")) session.status = "scheduled";
             }
-            const confirmationText = isReadingAssessment
-              ? "Your payment was approved. Please attend your scheduled initial assessment; your Reading schedule will be confirmed after assessment results and tutor assignment."
+            const confirmationText = hasScheduledAssessment
+              ? `Your payment was approved. Please attend your scheduled initial ${booking.program === "academic" ? "Academic" : "Reading"} assessment; tutor matching will begin after results are recorded.`
               : `Your payment was approved. ${booking.subject} booking is confirmed and now appears on your schedule.`;
             nextState.notifications.unshift({ id: uid("n"), userId: booking.tuteeId, threadId: `booking:${booking.id}`, text: confirmationText, at: nowISO(), read: false, channels: ["web", "email"] });
-            if (!isReadingAssessment) for (const tutorId of new Set(nextState.sessions.filter((entry) => entry.bookingId === booking.id).map((entry) => entry.tutorId))) nextState.notifications.unshift({ id: uid("n"), userId: tutorId, threadId: `booking:${booking.id}`, text: `Payment for ${booking.subject} booking from ${personName(nextState, booking.tuteeId)} was approved; the sessions are confirmed.`, at: nowISO(), read: false, channels: ["web", "email"] });
+            if (!hasScheduledAssessment) for (const tutorId of new Set(nextState.sessions.filter((entry) => entry.bookingId === booking.id).map((entry) => entry.tutorId))) nextState.notifications.unshift({ id: uid("n"), userId: tutorId, threadId: `booking:${booking.id}`, text: `Payment for ${booking.subject} booking from ${personName(nextState, booking.tuteeId)} was approved; the sessions are confirmed.`, at: nowISO(), read: false, channels: ["web", "email"] });
           } else {
             logActivity(nextState, user.id, `Rejected ${booking.subject} payment receipt from ${personName(nextState, booking.tuteeId)}${note ? `: ${note}` : ""}`);
             booking.status = "to_pay";

@@ -60,7 +60,11 @@ export default function Scheduling() {
       const groupOccupancy = isGroup ? sessions.filter((item) => item.date === session.date && item.time === session.time && item.tutorId === session.tutorId && bookings.find((b) => b.id === item.bookingId)?.sessionType === "group").length : 1;
       result.push({ key: `session-${session.id}`, date: session.date, time: session.time, tutor: tn(session.tutorId), tutorId: session.tutorId, students: [un(session.tuteeId)], grade: booking.gradeLevel || "—", program: booking.program || "academic", subject: subjects[0] || booking.subject || "—", programType: label(booking.program || "academic"), sessionType: booking.sessionType || "one-on-one", modality: session.modality || booking.modality || "online", state: isGroup && groupOccupancy < 2 ? "Partially booked" : "Booked", capacity: isGroup ? `${groupOccupancy}/2` : "1/1", status: session.status, raw: session });
     });
-    activeAssessments.forEach((assessment) => result.push({ key: `assessment-${assessment.id}`, date: assessment.date, time: assessment.time, tutor: "Admin scheduled", tutorId: null, students: [un(assessment.tuteeId)], grade: "—", program: "reading", subject: "Reading", programType: "Reading Programs", sessionType: "one-on-one", modality: assessment.modality || "online", state: "Booked", capacity: "1/1", status: assessment.status }));
+    activeAssessments.forEach((assessment) => {
+      const booking = bookings.find((entry) => entry.assessmentId === assessment.id);
+      const program = assessment.program || booking?.program || "reading";
+      result.push({ key: `assessment-${assessment.id}`, date: assessment.date, time: assessment.time, tutor: "Admin scheduled", tutorId: null, students: [un(assessment.tuteeId)], grade: booking?.gradeLevel || "—", program, subject: program === "academic" ? booking?.subject || "Academic" : "Reading", programType: program === "academic" ? "Academic Assessment" : "Reading Programs", sessionType: "one-on-one", modality: assessment.modality || "online", state: "Booked", capacity: "1/1", status: assessment.status });
+    });
     const cohorts = new Map();
     activePlaygroups.forEach((booking) => (booking.dates || []).forEach((date) => {
       const cohort = (db.cohorts || []).find((item) => item.id === booking.cohortId);

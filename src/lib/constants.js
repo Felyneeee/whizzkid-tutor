@@ -75,7 +75,7 @@ export const PROGRAMS = {
     },
     academic: {
         name: "Academic Tutorials",
-        blurb: "Reteaching lessons in English, Filipino, Araling Panlipunan, Science and Math.",
+        blurb: "Subject tutorials in English, Filipino, Araling Panlipunan, Science and Math. Starts with an initial assessment before tutor matching.",
         ages: "Nursery to High School",
         icon: "PencilLine",
         color: "bg-brand-100 text-brand-700",
@@ -98,7 +98,7 @@ export const CENTER = {
 export const FAQS = [
     {
         q: "How do I enroll my child?",
-        a: "Create a parent account, complete your child's profile, then pick a program. Reading Programs begin with an initial assessment; Academic Tutorials go straight to booking and matching; Playgroup is booked directly from the class calendar.",
+        a: "Create a parent account, complete your child's profile, then pick a program. Reading Programs and Academic Tutorials begin with an initial assessment before tutor matching; Playgroup is booked directly from the class calendar.",
     },
     {
         q: "Are lessons online or face-to-face?",

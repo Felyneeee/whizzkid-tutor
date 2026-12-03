@@ -1,11 +1,11 @@
 "use client";
 import { useState } from "react";
 import { Alert, Button, Card, Empty, Field, FilterPopover, FilterTrigger, Input, Modal, PageHeader, Textarea, Select, peso } from "@/components/ui";
-import { PH_HOLIDAYS, READING_SKILLS } from "@/lib/constants";
+import { HOURS, PH_HOLIDAYS, READING_SKILLS } from "@/lib/constants";
 import { fmtDate, fmtTime, isAssessmentOutdated, todayISO } from "@/lib/dates";
 import { useStore } from "@/lib/store";
 
-export default function Assessments({ embedded = false, onAssignTutor } = {}) {
+export default function Assessments({ embedded = false, onAssignTutor, programFilter = null } = {}) {
   const s = useStore();
   const [rec, setRec] = useState(null);
   const [f, setF] = useState({ readingLevel: "", results: "", learningNeeds: "" });
@@ -15,11 +15,12 @@ export default function Assessments({ embedded = false, onAssignTutor } = {}) {
   const [sortOrder, setSortOrder] = useState("newest");
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [scheduleBooking, setScheduleBooking] = useState(null);
-  const activeAssessments = s.db.assessments.filter((a) => ["pending_admin_scheduling", "booked"].includes(a.status));
+  const programOf = (assessment) => assessment.program || s.db.bookings.find((entry) => entry.assessmentId === assessment.id)?.program || "reading";
+  const activeAssessments = s.db.assessments.filter((a) => ["pending_admin_scheduling", "booked"].includes(a.status) && (!programFilter || programOf(a) === programFilter));
   const activeTutees = new Set(activeAssessments.map((a) => a.tuteeId));
   const latestCompleted = new Map();
-  s.db.assessments.filter((a) => a.status === "completed" && !activeTutees.has(a.tuteeId)).forEach((a) => {
-    const booking = s.db.bookings.find((entry) => entry.assessmentId === a.id && entry.program === "reading");
+  s.db.assessments.filter((a) => a.status === "completed" && !activeTutees.has(a.tuteeId) && (!programFilter || programOf(a) === programFilter)).forEach((a) => {
+    const booking = s.db.bookings.find((entry) => entry.assessmentId === a.id);
     const activeRequest = booking && ["pending_assessment", "assessment_scheduled", "ready_for_matching", "to_pay", "awaiting_payment_approval", "confirmed", "awaiting_admin"].includes(booking.status);
     const alreadyAssigned = booking && (booking.tutorId || s.db.sessions.some((session) => session.bookingId === booking.id && session.tutorId && session.status !== "cancelled"));
     if (activeRequest && !alreadyAssigned) latestCompleted.set(a.tuteeId, a);
@@ -31,7 +32,8 @@ export default function Assessments({ embedded = false, onAssignTutor } = {}) {
   });
   const scheduleAssessment = async (assessment) => {
     setErrors((v) => ({ ...v, [assessment.id]: "" }));
-    const result = await s.scheduleAssessment(assessment.id, schedule[assessment.id]?.date, schedule[assessment.id]?.time || "09:00");
+    const academic = assessment.program === "academic" || s.db.bookings.some((booking) => booking.assessmentId === assessment.id && booking.program === "academic");
+    const result = await s.scheduleAssessment(assessment.id, schedule[assessment.id]?.date, schedule[assessment.id]?.time || (academic ? HOURS[0] : "09:00"));
     if (!result?.ok) setErrors((v) => ({ ...v, [assessment.id]: result?.error || "Could not schedule the initial assessment." }));
   };
   const saveResults = async (event) => {
@@ -45,29 +47,30 @@ export default function Assessments({ embedded = false, onAssignTutor } = {}) {
   };
 
   return <>
-    {!embedded && <PageHeader title="Reading assessments" subtitle="Schedule initial assessments for program requests, then record results and learning needs." />}
+  {!embedded && <PageHeader title="Initial assessments" subtitle="Schedule Reading and Academic assessments, then record results and learning needs." />}
     {list.length > 0 && <div className="relative mb-3 flex justify-end"><FilterTrigger onClick={() => setFiltersOpen((open) => !open)} ariaLabel="Filter reading requests" expanded={filtersOpen} count={sortOrder !== "newest" ? 1 : 0}/>{filtersOpen && <FilterPopover onClear={() => setSortOrder("newest")} onApply={() => setFiltersOpen(false)}><fieldset><legend className="mb-2 text-xs font-extrabold text-slate-700">Sort by</legend><div className="space-y-1">{[["newest", "Newest first"], ["oldest", "Oldest first"]].map(([value, label]) => <label key={value} className="flex cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs text-slate-700 hover:bg-brand-50"><input type="radio" name="reading-request-sort" checked={sortOrder === value} onChange={() => setSortOrder(value)} className="accent-brand-600"/>{label}</label>)}</div></fieldset></FilterPopover>}</div>}
     {list.length === 0 && <Empty>No assessment requests yet.</Empty>}
     <div className="space-y-3">
       {list.map((a) => {
-        const linkedBookings = s.db.bookings.filter((booking) => booking.assessmentId === a.id && booking.program === "reading" && !["cancelled", "rejected", "expired", "terminated"].includes(booking.status));
+        const linkedBookings = s.db.bookings.filter((booking) => booking.assessmentId === a.id && !["cancelled", "rejected", "expired", "terminated"].includes(booking.status));
         const linkedBooking = linkedBookings[0];
+        const program = programOf(a);
         const linkedBookingsPaid = linkedBookings.length > 0 && linkedBookings.every((booking) => booking.paymentStatus === "paid");
         const tutee = nm(a.tuteeId);
-        const outdated = isAssessmentOutdated(a);
+        const outdated = program === "reading" && isAssessmentOutdated(a);
         const slots = linkedBooking?.sessionSlots || (linkedBooking?.dates || []).map((date) => ({ date, time: linkedBooking.sessionTimes?.[date] ?? linkedBooking.time }));
         const firstRequestedSession = slots.slice().sort((a, b) => `${a.date}${a.time}`.localeCompare(`${b.date}${b.time}`))[0];
         const assessmentDate = schedule[a.id]?.date || "";
-        const validAssessmentTimes = ["09:00", "09:15", "09:30", "09:45"].filter((time) => !firstRequestedSession || assessmentDate < firstRequestedSession.date || (assessmentDate === firstRequestedSession.date && time < firstRequestedSession.time));
+        const validAssessmentTimes = (program === "academic" ? HOURS : ["09:00", "09:15", "09:30", "09:45"]).filter((time) => !firstRequestedSession || assessmentDate < firstRequestedSession.date || (assessmentDate === firstRequestedSession.date && time < firstRequestedSession.time));
         const assigned = linkedBooking && s.db.sessions.some((session) => session.bookingId === linkedBooking.id && session.tutorId && session.status !== "cancelled");
         const statusText = outdated ? "Outdated" : a.status === "pending_admin_scheduling" ? "Pending" : a.status === "booked" ? "Pending" : "Pending";
         return <Card key={a.id} className="space-y-4 !rounded-3xl !border-0 !p-5 shadow-sm sm:!px-7 sm:!py-6">
           <div className="flex flex-wrap items-start justify-between gap-3">
-            <div><div className="font-extrabold text-slate-800">{tutee?.fullName} · {tutee?.age ?? "?"} y/o</div><div className="text-sm font-bold text-slate-600">{slots.length} sessions · {peso(linkedBooking?.totalFee || 0)} · {a.modality === "face-to-face" ? "Face-to-Face" : "Online"}</div></div>
+          <div><div className="font-extrabold text-slate-800">{tutee?.fullName} · {tutee?.age ?? "?"} y/o</div><div className="text-sm font-bold text-slate-600">{program === "academic" ? `Academic · ${linkedBooking?.subject || ""} · ` : "Reading · "}{slots.length} sessions · {peso(linkedBooking?.totalFee || 0)} · {a.modality === "face-to-face" ? "Face-to-Face" : "Online"}</div></div>
             <span className="min-w-36 rounded-xl bg-amber-100 px-4 py-2 text-center text-sm font-extrabold text-amber-700">{statusText}</span>
           </div>
           <div className="font-semibold">Initial Assessment: {outdated ? <span className="text-red-600">Outdated</span> : a.status === "pending_admin_scheduling" ? "N/A" : a.status === "booked" ? fmtDate(a.date) : "Completed"}</div>
-          {a.status === "completed" && <div className="space-y-1 text-sm font-semibold text-slate-700"><p>Reading Level: {a.readingLevel || "N/A"}</p><p>Assessment Result: {a.results || "N/A"}</p><p>Learning Needs: {a.learningNeeds || "N/A"}</p></div>}
+          {a.status === "completed" && <div className="space-y-1 text-sm font-semibold text-slate-700">{program === "reading" && <p>Reading Level: {a.readingLevel || "N/A"}</p>}<p>Assessment Result: {a.results || "N/A"}</p><p>Learning Needs: {a.learningNeeds || "N/A"}</p></div>}
           <div className="grid gap-3 sm:grid-cols-2">
             {a.status === "pending_admin_scheduling" && <Button className="w-full rounded-2xl py-4" onClick={() => setSchedulingId(schedulingId === a.id ? null : a.id)}>Schedule Initial Assessment</Button>}
             {a.status === "booked" && linkedBookingsPaid && <Button className="w-full rounded-2xl py-4" onClick={() => { setRec(a); setF({ readingLevel: "", results: "", learningNeeds: "" }); }}>Enter Assessment Results</Button>}
@@ -76,9 +79,9 @@ export default function Assessments({ embedded = false, onAssignTutor } = {}) {
             {linkedBooking && <Button className="w-full rounded-2xl py-4" onClick={() => setScheduleBooking(linkedBooking)}>View Requested Schedule</Button>}
           </div>
           {schedulingId === a.id && a.status === "pending_admin_scheduling" && <div className="grid gap-3 rounded-2xl bg-slate-50 p-4 sm:grid-cols-[1fr_1fr_auto] sm:items-end">
-            <Field label="Assessment date" hint={firstRequestedSession ? `Schedule on or before ${fmtDate(firstRequestedSession.date)}.` : undefined}><Input type="date" min={todayISO()} max={firstRequestedSession?.date} value={schedule[a.id]?.date || ""} onChange={(event) => setSchedule((v) => ({ ...v, [a.id]: { ...v[a.id], date: event.target.value, time: v[a.id]?.time || "09:00" } }))} /></Field>
-            <Field label="Start time (assessment ends by 10 AM)"><Select value={schedule[a.id]?.time || "09:00"} onChange={(event) => setSchedule((v) => ({ ...v, [a.id]: { ...v[a.id], time: event.target.value } }))}>{validAssessmentTimes.map((time) => { const occupied = s.db.assessments.some((x) => x.id !== a.id && x.status === "booked" && x.date === assessmentDate && x.time === time); return <option key={time} value={time} disabled={occupied}>{fmtTime(time)}{occupied ? " (booked)" : ""}</option>; })}</Select></Field>
-            <Button disabled={!assessmentDate || assessmentDate < todayISO() || assessmentDate > (firstRequestedSession?.date || "9999-12-31") || !!PH_HOLIDAYS[assessmentDate] || !validAssessmentTimes.includes(schedule[a.id]?.time || "09:00")} onClick={() => scheduleAssessment(a)}>Send Schedule</Button>
+            <Field label="Assessment date" hint={firstRequestedSession ? `Schedule on or before ${fmtDate(firstRequestedSession.date)}.` : undefined}><Input type="date" min={todayISO()} max={firstRequestedSession?.date} value={schedule[a.id]?.date || ""} onChange={(event) => setSchedule((v) => ({ ...v, [a.id]: { ...v[a.id], date: event.target.value, time: v[a.id]?.time || (program === "academic" ? HOURS[0] : "09:00") } }))} /></Field>
+            <Field label={program === "academic" ? "Start time (center hours)" : "Start time (assessment ends by 10 AM)"}><Select value={schedule[a.id]?.time || (program === "academic" ? HOURS[0] : "09:00")} onChange={(event) => setSchedule((v) => ({ ...v, [a.id]: { ...v[a.id], time: event.target.value } }))}>{validAssessmentTimes.map((time) => { const occupied = s.db.assessments.some((x) => x.id !== a.id && x.status === "booked" && x.date === assessmentDate && x.time === time); return <option key={time} value={time} disabled={occupied}>{fmtTime(time)}{occupied ? " (booked)" : ""}</option>; })}</Select></Field>
+            <Button disabled={!assessmentDate || assessmentDate < todayISO() || assessmentDate > (firstRequestedSession?.date || "9999-12-31") || !!PH_HOLIDAYS[assessmentDate] || !validAssessmentTimes.includes(schedule[a.id]?.time || (program === "academic" ? HOURS[0] : "09:00"))} onClick={() => scheduleAssessment(a)}>Send Schedule</Button>
             {PH_HOLIDAYS[assessmentDate] && <div className="sm:col-span-3"><Alert kind="warn">{PH_HOLIDAYS[assessmentDate]} is a Philippine holiday. Choose another date.</Alert></div>}
           </div>}
           {errors[a.id] && <Alert kind="error">{errors[a.id]}</Alert>}
@@ -86,9 +89,9 @@ export default function Assessments({ embedded = false, onAssignTutor } = {}) {
         </Card>;
       })}
     </div>
-    <Modal open={!!rec} onClose={() => setRec(null)} title="Record assessment results">
+    <Modal open={!!rec} onClose={() => setRec(null)} title={`Record ${rec?.program === "academic" || s.db.bookings.some((booking) => booking.assessmentId === rec?.id && booking.program === "academic") ? "Academic" : "Reading"} assessment results`}>
       {rec && <form className="space-y-4" onSubmit={saveResults}>
-        <Field label="Reading level" hint={`Skill areas: ${READING_SKILLS.join(", ")}`}><Input required value={f.readingLevel} onChange={(e) => setF({ ...f, readingLevel: e.target.value })} placeholder="e.g. Sight Words – Level 2" /></Field>
+        {(rec.program === "reading" || s.db.bookings.some((booking) => booking.assessmentId === rec.id && booking.program === "reading")) && <Field label="Reading level" hint={`Skill areas: ${READING_SKILLS.join(", ")}`}><Input required value={f.readingLevel} onChange={(e) => setF({ ...f, readingLevel: e.target.value })} placeholder="e.g. Sight Words – Level 2" /></Field>}
         <Field label="Assessment results"><Textarea required value={f.results} onChange={(e) => setF({ ...f, results: e.target.value })} /></Field>
         <Field label="Learning needs"><Textarea required value={f.learningNeeds} onChange={(e) => setF({ ...f, learningNeeds: e.target.value })} /></Field>
         {errors[rec.id] && <Alert kind="error">{errors[rec.id]}</Alert>}
