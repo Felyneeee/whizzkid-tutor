@@ -7,7 +7,8 @@ import mysql from "mysql2/promise";
 const scrypt = promisify(scryptCallback);
 
 async function readDatabaseUrl() {
-  const envText = await readFile(new URL("../.env.local", import.meta.url), "utf8");
+  if (process.env.DATABASE_URL) return process.env.DATABASE_URL.trim().replace(/^['"<]+|['">]+$/g, "");
+  const envText = await readFile(new URL("../../.env.local", import.meta.url), "utf8");
   const match = envText.match(/^\s*DATABASE_URL\s*=\s*(.+?)\s*$/m);
   if (!match) throw new Error("DATABASE_URL is missing from .env.local.");
   return match[1].replace(/^['"]|['"]$/g, "");
