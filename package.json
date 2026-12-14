@@ -6,6 +6,7 @@
     "dev": "next dev --hostname 127.0.0.1",
     "build": "next build",
     "start": "next start --hostname 0.0.0.0",
+    "db:apply-schema": "node database/mysql/apply-schema.mjs",
     "db:create-admin": "node database/mysql/create-admin.mjs",
     "lint": "eslint ."
   },
