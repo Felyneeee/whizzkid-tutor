@@ -21,7 +21,20 @@ function createPool() {
         dateStrings: true,
     });
 }
-export const mysqlPool = globalForMysql.whizzkidsMysqlPool ?? createPool();
-if (process.env.NODE_ENV !== "production") {
-    globalForMysql.whizzkidsMysqlPool = mysqlPool;
+function getPool() {
+    // Route modules are evaluated during `next build`, when production
+    // runtime variables such as DATABASE_URL may not be available yet.
+    // Create the pool on first use so importing a route does not require it.
+    globalForMysql.whizzkidsMysqlPool ??= createPool();
+    return globalForMysql.whizzkidsMysqlPool;
 }
+
+// Keep the existing mysqlPool.execute/query/getConnection call sites while
+// deferring configuration checks and pool creation until a request uses it.
+export const mysqlPool = new Proxy(Object.create(null), {
+    get(_target, property) {
+        const pool = getPool();
+        const value = Reflect.get(pool, property, pool);
+        return typeof value === "function" ? value.bind(pool) : value;
+    },
+});
