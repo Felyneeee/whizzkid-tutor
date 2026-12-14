@@ -104,7 +104,7 @@ export function createBusinessActions({ get, mutate, actorId }) {
           if (saved.birthday) saved.age = ageFromBirthday(saved.birthday);
           const fieldLabels = { fullName: "name", age: "age", contact: "contact number", birthday: "birthday", photo: "profile photo" };
           const changedFields = Object.keys(p || {}).filter((key) => fieldLabels[key] && (!profile || before[key] !== p[key]));
-          if (changedFields.length) logAct(n, userId, "profile", `Updated admin profile: ${[...new Set(changedFields)].map((key) => fieldLabels[key]).join(", ")}`);
+          if (changedFields.length) logAct(n, userId, "other", `Updated admin profile: ${[...new Set(changedFields)].map((key) => fieldLabels[key]).join(", ")}`);
       });
       return { ok: true };
   },
