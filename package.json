@@ -7,6 +7,7 @@
     "build": "next build",
     "start": "next start --hostname 0.0.0.0",
     "db:apply-schema": "node database/mysql/apply-schema.mjs",
+    "db:migrate": "node database/mysql/migrate.mjs",
     "db:create-admin": "node database/mysql/create-admin.mjs",
     "lint": "eslint ."
   },
